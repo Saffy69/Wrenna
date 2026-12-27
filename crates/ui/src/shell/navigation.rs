@@ -241,11 +241,8 @@ impl ForgeShell {
             .as_ref()
             .map(|(lang, state)| (*lang, state.read(cx).text().clone()));
         let sample: Vec<_> = if root.is_none() {
-            self.workspace
-                .rows()
-                .iter()
-                .filter(|r| !r.2)
-                .map(|r| Entry::file(r.1.clone()))
+            editor::sample_files()
+                .map(|(path, _)| Entry::file(path.to_owned()))
                 .collect()
         } else {
             vec![]

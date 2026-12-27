@@ -113,31 +113,50 @@ pub(super) struct Tab {
     wrap: bool,
 }
 impl Tab {
+    fn tab_size(&self) -> TabSize {
+        TabSize {
+            tab_size: if matches!(self.language(), "Rust" | "Python" | "Go" | "C" | "CPP") {
+                4
+            } else {
+                2
+            },
+            hard_tabs: self.language() == "Go",
+        }
+    }
+    fn highlight_language(&self) -> String {
+        if self.body.len() > 1024 * 1024 {
+            "plaintext".into()
+        } else {
+            self.language().to_lowercase()
+        }
+    }
+    /// Keep the cursor, selections and undo history across a Save As.
+    pub fn update_language(&self, cx: &mut Context<ForgeShell>) {
+        if let Some(state) = &self.state {
+            state.update(cx, |v, cx| {
+                let text = v.text().clone();
+                if let Some(diagnostics) = v.diagnostics_mut() {
+                    diagnostics.reset(&text);
+                }
+                v.set_highlighter(self.highlight_language(), cx);
+                v.set_tab_size(self.tab_size(), cx);
+            });
+        }
+    }
     /// Construct the same undoable editor for visible tabs and for a reviewed
     /// edit applied before its tab has ever been shown.
     pub fn init_text(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<ForgeShell>) {
         debug_assert!(self.state.is_none() && matches!(self.surface, Surface::Text));
-        let lang = if self.body.len() > 1024 * 1024 {
-            "plaintext".into()
-        } else {
-            self.language().to_lowercase()
-        };
+        let lang = self.highlight_language();
         // A new template starts with an empty baseline. Insert its body as
         // one undoable edit and retain the normal scratch Save As behavior.
-        let template =
-            (self.scratch && !self.body.is_empty()).then(|| std::mem::take(&mut self.body));
+        let template = (self.scratch && self.dirty && !self.body.is_empty())
+            .then(|| std::mem::take(&mut self.body));
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(lang)
                 .line_number(true)
-                .tab_size(TabSize {
-                    tab_size: if matches!(self.language(), "Rust" | "Python" | "Go" | "C" | "CPP") {
-                        4
-                    } else {
-                        2
-                    },
-                    hard_tabs: self.language() == "Go",
-                })
+                .tab_size(self.tab_size())
                 .indent_guides(false)
                 .folding(true)
                 .searchable(true)
@@ -747,11 +766,14 @@ impl Workspace {
         }
     }
 }
+pub(super) fn sample_files() -> impl Iterator<Item = (&'static Path, &'static str)> {
+    EXAMPLES.iter().map(|(name, body)| (Path::new(name), *body))
+}
 pub(super) fn sample_children(dir: &Path) -> Vec<(PathBuf, bool)> {
     ["src", "src/core"]
         .into_iter()
-        .chain(EXAMPLES.map(|e| e.0))
         .map(Path::new)
+        .chain(sample_files().map(|(path, _)| path))
         .filter(|path| path.parent() == Some(dir))
         .map(|path| (path.to_owned(), path.extension().is_none()))
         .collect()

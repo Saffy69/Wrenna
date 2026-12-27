@@ -106,6 +106,10 @@ impl ForgeShell {
         let profile = self.ui.sheet == Some(Profile);
         let placeholder = if profile {
             self.profile.placeholder()
+        } else if matches!(self.ui.sheet, Some(SaveAs | SaveAsAndClose))
+            && self.workspace.root.is_none()
+        {
+            Some("Absolute path to a new file")
         } else {
             self.ui.sheet.and_then(Sheet::field)
         };
@@ -816,7 +820,7 @@ impl ForgeShell {
                     .iter()
                     .enumerate()
                     .filter(|(i, t)| t.dirty && index.is_none_or(|n| n == *i))
-                    .map(|(_, t)| t.name())
+                    .map(|(_, t)| t.path.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ");
                 let choice = |id, n, cx: &mut Context<Self>| {
@@ -835,7 +839,9 @@ impl ForgeShell {
                         d.child(item(
                             choice("save-before-close", 1, cx),
                             "save",
-                            if self.workspace.tabs.get(i).is_some_and(|t| t.scratch) {
+                            if self.workspace.root.is_none() {
+                                "Save a copy and close…"
+                            } else if self.workspace.tabs.get(i).is_some_and(|t| t.scratch) {
                                 "Save as and close…"
                             } else {
                                 "Save and close"
@@ -868,18 +874,32 @@ impl ForgeShell {
                 );
             }
             SaveAs | SaveAsAndClose | GoTo => {
-                let (label, help) = if sheet != GoTo {
+                let (label, help) = if sheet == GoTo {
+                    ("Go to line", "Use a line number or line:column.")
+                } else if self.workspace.root.is_none() {
+                    (
+                        if sheet == SaveAsAndClose {
+                            "Save a copy and close"
+                        } else {
+                            "Save a copy"
+                        },
+                        "Enter an absolute path in an existing folder. Compass stays in memory. Each save creates a new file.",
+                    )
+                } else {
                     (
                         if sheet == SaveAsAndClose {
                             "Save and close"
                         } else {
                             "Save file"
                         },
-                        "Choose a new path in an existing project folder. Existing files are protected.",
+                        "Enter a path inside this project. Missing folders will be created. Existing files are protected.",
                     )
-                } else {
-                    ("Go to line", "Use a line number or line:column.")
                 };
+                if sheet != GoTo
+                    && let Some(error) = &self.ui.project_path_error
+                {
+                    body = body.child(note(error).text_color(u.status_error));
+                }
                 body = body.child(note(help)).child(
                     item(
                         u.hit("submit", cx, |s, cx| s.submit(cx)),
@@ -899,9 +919,14 @@ impl ForgeShell {
                             "Save changes"
                         },
                     )
+                } else if self.workspace.root.is_none() {
+                    (
+                        "This tab stays in memory. Use Save to create a copy on disk.",
+                        "Open tab",
+                    )
                 } else {
                     (
-                        "Press Ctrl S to save this tab inside your project.",
+                        "Use Save to create a new file inside this project.",
                         "Open tab",
                     )
                 };

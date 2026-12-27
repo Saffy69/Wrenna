@@ -500,12 +500,7 @@ impl ForgeShell {
     pub(super) fn editor_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             "editor.save" => self.save_file(None, cx),
-            "editor.save_as" => {
-                self.open(Some(Sheet::SaveAs));
-                if let Some(tab) = self.workspace.current().filter(|t| t.scratch) {
-                    self.ui.draft = tab.path.to_string_lossy().into_owned();
-                }
-            }
+            "editor.save_as" => self.prompt_save_as(),
             "editor.new" => self.open(Some(Sheet::NewFile)),
             "editor.close" => self.close_tab(self.workspace.current_index()),
             "editor.find" => window.dispatch_action(Box::new(Search), cx),

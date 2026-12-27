@@ -141,7 +141,7 @@ impl ForgeShell {
             Commit,
             Run,
         ] {
-            if (matches!(sheet, GitStatus | Run | SearchProject) && !project)
+            if (matches!(sheet, GitStatus | Run) && !project)
                 || (matches!(sheet, Branch | Commit)
                     && (!project || self.project.branch.is_empty()))
                 || (sheet == Run && self.project.running.is_some())
@@ -206,8 +206,7 @@ impl ForgeShell {
             for &(id, title, chord) in keyboard::ACTIONS {
                 if id == "editor.new"
                     || !id.starts_with("editor.")
-                    || (!project
-                        && matches!(id, "editor.save" | "editor.save_as" | "editor.reload"))
+                    || (!project && id == "editor.reload")
                 {
                     continue;
                 }
@@ -467,6 +466,15 @@ impl ForgeShell {
 
     fn picker_message(&self, sheet: Sheet) -> &str {
         match sheet {
+            SearchProject if self.workspace.root.is_none() => {
+                if self.ui.search.busy {
+                    "Searching Compass…"
+                } else if self.ui.search.completed {
+                    "No matches in Compass"
+                } else {
+                    "Press Enter to search Compass files in memory"
+                }
+            }
             SearchProject if self.ui.search.busy => "Searching saved project files…",
             SearchProject if self.ui.search.completed => "No matches in saved files",
             SearchProject => "Press Enter to search saved files in this project",
