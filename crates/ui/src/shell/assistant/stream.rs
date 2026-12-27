@@ -21,7 +21,7 @@ const COMMANDS: [Command; 3] = [
 enum Suggestion {
     Action(Command),
     Tab(usize),
-    Browse,
+    OpenTabs,
 }
 
 fn mention(text: &str) -> Option<&str> {
@@ -41,7 +41,7 @@ pub(super) fn tool(
         .aria_label(tip)
         .tooltip(u.hint(tip))
 }
-fn paragraph(u: &Ui, text: String, full: bool) -> Div {
+pub(super) fn paragraph(u: &Ui, text: String, full: bool) -> Div {
     let size = if full { 16. } else { 15. };
     div()
         .min_w_0()
@@ -64,7 +64,6 @@ impl ForgeShell {
         let text = &self.ui.prompt.text;
         if book.suggestions_hidden
             || book.menu
-            || book.routes
             || !self.ui.composer_focused
             || !self
                 .ui
@@ -85,15 +84,23 @@ impl ForgeShell {
             return vec![];
         };
         let fragment = fragment.to_lowercase();
-        self.workspace
-            .tabs
-            .iter()
-            .enumerate()
+        let tabs = self
+            .attachable_tabs()
+            .into_iter()
             .rev()
-            .filter(|(_, tab)| tab.name().to_lowercase().contains(&fragment))
-            .map(|(i, _)| Suggestion::Tab(i))
-            .chain(std::iter::once(Suggestion::Browse))
-            .collect()
+            .filter(|i| {
+                self.workspace.tabs[*i]
+                    .name()
+                    .to_lowercase()
+                    .contains(&fragment)
+            })
+            .map(Suggestion::Tab)
+            .collect::<Vec<_>>();
+        if tabs.is_empty() {
+            vec![Suggestion::OpenTabs]
+        } else {
+            tabs
+        }
     }
 
     fn accept_suggestion(&mut self, suggestion: Suggestion, cx: &mut Context<Self>) {
@@ -103,7 +110,7 @@ impl ForgeShell {
                 self.ui.composer = None;
                 self.ui.show_chat();
             }
-            Suggestion::Browse => self.pick_mention(cx),
+            Suggestion::OpenTabs => self.pick_attachments(cx),
             Suggestion::Tab(i) => {
                 let text = &mut self.ui.prompt.text;
                 if let Some(fragment) = mention(text) {
@@ -124,7 +131,9 @@ impl ForgeShell {
         let Some(view) = self.ui.last_view else {
             return false;
         };
-        if !self.ui.assistant_visible(view) {
+        let ctrl = key.modifiers.control || key.modifiers.platform;
+        let cockpit = view == View::ModelCockpit;
+        if !cockpit && !self.ui.assistant_visible(view) {
             return false;
         }
         let prompt = self
@@ -133,11 +142,36 @@ impl ForgeShell {
             .as_ref()
             .is_some_and(|c| c.read(cx).focus_handle(cx).is_focused(window));
         let search = self.chat_search_focused(window, cx);
-        let focused = view == View::Ai || prompt || search || self.options_focus.is_focused(window);
+        let focused = cockpit
+            || view == View::Ai
+            || prompt
+            || search
+            || self.options_focus.is_focused(window);
+        if focused
+            && (cockpit || self.ui.assistant == 3)
+            && ctrl
+            && !key.modifiers.alt
+            && key.key == "r"
+            && self.ui.models.provider().is_some()
+        {
+            self.refresh_models(cx);
+            return true;
+        }
+        if cockpit {
+            return !ctrl && !key.modifiers.alt && self.option_key(key, cx);
+        }
         if key.modifiers.alt {
+            if focused && !ctrl && !key.modifiers.shift {
+                match key.key.as_str() {
+                    "s" if self.ui.models.running() => self.ui.stop_chat(),
+                    "f" if self.ui.composer_visible(view) => self.pick_attachments(cx),
+                    "e" if self.ui.composer_visible(view) => self.toggle_edit(),
+                    _ => return false,
+                }
+                return true;
+            }
             return focused && self.review_key(key, window, cx);
         }
-        let ctrl = key.modifiers.control || key.modifiers.platform;
         if focused && !ctrl && self.option_key(key, cx) {
             return true;
         }
@@ -204,7 +238,7 @@ impl ForgeShell {
 
     fn dismiss_chat_popup(&mut self) -> bool {
         let book = &mut self.ui.chats;
-        if !(book.history || book.menu || book.routes || book.notice.is_some()) {
+        if !(book.history || book.menu || book.notice.is_some()) {
             return false;
         }
         if book.menu {
@@ -236,7 +270,7 @@ impl ForgeShell {
         book.selection = (book.selection + if down { 1 } else { count - 1 }) % count;
         if book.history {
             book.history_scroll.scroll_to_item(book.selection);
-        } else if !book.routes {
+        } else {
             book.suggestions_scroll.scroll_to_item(book.selection);
         }
         cx.stop_propagation();
@@ -425,7 +459,6 @@ impl ForgeShell {
             .child(
                 u.hit("assistant-sections", cx, |s, _| {
                     s.ui.chats.menu = !s.ui.chats.menu;
-                    s.ui.chats.routes = false;
                 })
                 .min_w_0()
                 .px(u.p(6.))
@@ -532,7 +565,7 @@ impl ForgeShell {
         let id = match item {
             Suggestion::Action((cmd, _, _)) => cmd.into(),
             Suggestion::Tab(i) => format!("mention-file-{i}"),
-            Suggestion::Browse => "attach-other".into(),
+            Suggestion::OpenTabs => "attach-other".into(),
         };
         let row = u
             .choice(id, on.then(|| u.select()), cx, move |s, cx| {
@@ -556,13 +589,24 @@ impl ForgeShell {
                     .child(u.document(&tab.path, 16.))
                     .child(u.text(tab.name()))
             }
-            Suggestion::Browse => row
+            Suggestion::OpenTabs => row
                 .child(u.icon("attach", 16.))
-                .child(u.text("Choose files…")),
+                .child(u.text("Choose an open tab…")),
         }
     }
 
     fn empty_chat(&self, u: &Ui, full: bool, cx: &mut Context<Self>) -> Div {
+        let chat = self.ui.chats.active();
+        let title = if chat.agent {
+            format!("{} chat", role_name(chat.role))
+        } else {
+            "New conversation".into()
+        };
+        let info = if let Some(model) = self.ui.models.model() {
+            format!("{}  ·  {model}", role_name(chat.role))
+        } else {
+            self.ui.models.summary().to_string()
+        };
         if full {
             let mut body = col()
                 .flex_1()
@@ -572,10 +616,10 @@ impl ForgeShell {
                 .gap(u.p(9.))
                 .child(u.icon("ai", 39.).text_color(u.active()))
                 .child(
-                    u.label("New conversation", 22., u.text_primary)
+                    u.label(title, 22., u.text_primary)
                         .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(u.sub("Local tools  ·  No model connected"));
+                .child(u.sub(info).max_w_full());
             if self.ui.prompt.text.is_empty() {
                 let mut actions = col()
                     .flex_none()
@@ -607,10 +651,10 @@ impl ForgeShell {
             .gap(u.p(12.))
             .child(u.icon("ai", 32.).text_color(u.ink()))
             .child(
-                u.label("New conversation", 17., u.text_primary)
+                u.label(title, 17., u.text_primary)
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(u.sub("Local tools  ·  No model connected"))
+            .child(u.sub(info).max_w_full())
             .when(self.ui.prompt.text.is_empty(), |d| {
                 let mut actions = col().flex_none().mt(u.p(8.)).w_full().max_w(u.p(340.));
                 for action in COMMANDS {
@@ -620,33 +664,46 @@ impl ForgeShell {
                 d.child(actions)
             })
     }
-    fn route_menu(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
-        let mut menu = col()
-            .flex_none()
-            .gap(u.p(1.))
-            .child(u.sub("No provider connected").ml(u.p(8.)).mb(u.p(6.)));
-        for (i, name) in ROUTES.iter().enumerate() {
-            menu = menu.child(
-                u.choice(
-                    *name,
-                    (self.ui.chats.selection == i).then(|| u.select()),
-                    cx,
-                    move |s, _| {
-                        s.ui.route = i;
-                        s.ui.show_chat()
-                    },
-                )
-                .aria_selected(self.ui.route == i)
-                .gap(u.p(10.))
-                .px(u.p(8.))
-                .h(u.p(30.))
-                .child(u.text(*name))
-                .child(space())
-                .when(i == self.ui.route, |d| d.child(u.icon("check", 16.))),
-            )
+    fn toggle_edit(&mut self) {
+        self.ui.show_chat();
+        if self.ui.prompt.suggest_edit {
+            self.ui.prompt.suggest_edit = false;
+        } else if self.ui.chats.active().sample {
+            self.ui.chats.notice =
+                Some("Start a new chat with Ctrl N to suggest edits outside this example.".into());
+        } else if self.ui.models.model().is_none() {
+            self.ui.assistant_mode(3);
+        } else if self.ui.prompt.files.len() != 1 {
+            self.ui.chats.notice =
+                Some("Attach one open text tab with Alt F to suggest an edit.".into());
+        } else {
+            self.ui.prompt.suggest_edit = true;
         }
-        menu
     }
+
+    fn retry_prompt(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.ui.models.running() {
+            return;
+        }
+        let Some((message, answer)) = self.ui.chats.active().turns.get(index) else {
+            return;
+        };
+        if !answer.interrupted() {
+            return;
+        }
+        let mut message = message.clone();
+        message.suggest_edit = answer.exchange.as_ref().is_some_and(|e| e.edit);
+        let role = self.ui.chats.active().role;
+        if self.ui.prompt.ready() || !self.ui.prompt.text.is_empty() {
+            self.ui.create_chat();
+            self.ui.chats.active_mut().role = role;
+        }
+        self.ui.prompt = message;
+        self.ui.composer = None;
+        self.ui.show_chat();
+        self.review_prompt(cx);
+    }
+
     pub(super) fn chat_input(&self, u: &Ui, w: f32, cx: &mut Context<Self>) -> Div {
         let msg = &self.ui.prompt;
         let mut frame = Self::input_keys(u.composer_frame(self.ui.composer_focused), cx)
@@ -657,17 +714,7 @@ impl ForgeShell {
                     cx.notify();
                 }),
             );
-        if self.ui.chats.routes {
-            frame = Self::list_keys(frame, ROUTES.len(), cx)
-                .capture_action(cx.listener(|s, _: &Enter, _, cx| {
-                    s.ui.route = s.ui.chats.selection;
-                    s.ui.show_chat();
-                    cx.stop_propagation();
-                    cx.notify();
-                }))
-                .child(self.route_menu(u, cx))
-                .child(u.line())
-        } else {
+        {
             let suggestions = self.suggestions(cx);
             if let Some(&selected) = suggestions.get(self.ui.chats.selection) {
                 frame = Self::list_keys(frame, suggestions.len(), cx)
@@ -711,6 +758,7 @@ impl ForgeShell {
                 files = files.child(
                     u.hit(format!("remove-{i}"), cx, move |s, _| {
                         s.ui.prompt.files.remove(i);
+                        s.ui.prompt.suggest_edit = false;
                         s.ui.show_chat();
                     })
                     .aria_label(format!("Remove {name}"))
@@ -726,12 +774,18 @@ impl ForgeShell {
             }
             frame = frame.child(files);
         }
-        let short = w < 306. * u.type_scale;
-        let route = if short {
-            ["Auto", "Local", "Hosted"][self.ui.route]
+        let models = &self.ui.models;
+        let chat = self.ui.chats.active();
+        let short = w < 362. * u.type_scale;
+        let route = if chat.sample {
+            "Example"
         } else {
-            ROUTES[self.ui.route]
+            models.label()
         };
+        let sending = models.running();
+        let remote = models.source != Source::Offline && !chat.sample;
+        let edit = msg.suggest_edit;
+        let can_edit = remote && models.model().is_some() && msg.files.len() == 1;
         frame
             .when_some(self.ui.composer.as_ref(), |d, input| {
                 d.child(
@@ -748,34 +802,76 @@ impl ForgeShell {
                         ),
                 )
             })
+            .when(remote, |frame| {
+                frame.child(
+                    row()
+                        .min_w_0()
+                        .gap(u.p(6.))
+                        .child(
+                            u.hit("chat-role", cx, |s, _| s.ui.assistant_mode(1))
+                                .px(u.p(5.))
+                                .h(u.p(23.))
+                                .gap(u.p(5.))
+                                .tooltip(u.hint("Choose a role for a new chat"))
+                                .child(u.icon("bot", 14.))
+                                .child(u.sub(role_name(chat.role))),
+                        )
+                        .child(space())
+                        .when(can_edit || edit, |r| {
+                            r.child(
+                                u.choice("suggest-edit", edit.then(|| u.select()), cx, |s, _| {
+                                    s.toggle_edit()
+                                })
+                                .h(u.p(25.))
+                                .gap(u.p(5.))
+                                .px(u.p(7.))
+                                .aria_label("Suggest edit")
+                                .aria_selected(edit)
+                                .tooltip(u.hint("Suggest a reviewed edit  ·  Alt E"))
+                                .child(u.mark(
+                                    if edit { "check" } else { "pencil" },
+                                    13.,
+                                    u.active(),
+                                ))
+                                .child(u.label(
+                                    if short { "Edit" } else { "Suggest edit" },
+                                    12.5,
+                                    if edit { u.active() } else { u.text_secondary },
+                                )),
+                            )
+                        })
+                        .when(!(can_edit || edit || short), |r| {
+                            r.child(u.sub("Review before sending"))
+                        }),
+                )
+            })
             .child(
                 row()
-                    .gap(u.p(6.))
+                    .gap(u.p(if short { 3. } else { 6. }))
                     .child(tool(
                         u,
                         "attach",
                         "plus-circle",
-                        "Attach files",
+                        "Attach open tab  ·  Alt F",
                         cx,
                         Self::pick_attachments,
                     ))
                     .child(u.separator())
                     .child(
-                        u.hit("route", cx, |s, _| {
-                            let show = !s.ui.chats.routes;
-                            s.ui.show_chat();
-                            if show {
-                                s.ui.chats.routes = true;
-                                s.ui.chats.selection = s.ui.route;
-                            }
-                        })
-                        .gap(u.p(5.))
-                        .px(u.p(6.))
-                        .h(u.p(29.))
-                        .aria_label("Model routing")
-                        .tooltip(u.hint("Model routing  ·  Local preview"))
-                        .child(u.sub(route).font_weight(FontWeight::MEDIUM))
-                        .child(u.icon("down", 12.)),
+                        u.hit("route", cx, |s, _| s.ui.assistant_mode(3))
+                            .gap(u.p(5.))
+                            .px(u.p(5.))
+                            .h(u.p(29.))
+                            .min_w_0()
+                            .aria_label("Choose a model")
+                            .tooltip(u.hint(if chat.sample {
+                                "Sierra examples stay offline. Start a new chat to use your model."
+                                    .to_string()
+                            } else {
+                                format!("Models  ·  {route}  ·  {}", models.destination())
+                            }))
+                            .child(u.sub(route.to_owned()).font_weight(FontWeight::MEDIUM))
+                            .child(u.icon("down", 12.)),
                     )
                     .child(space())
                     .when(self.workspace.current().is_some(), |d| {
@@ -788,7 +884,22 @@ impl ForgeShell {
                             |s, _| s.attach_tab(s.workspace.current_index()),
                         ))
                     })
-                    .child(u.send_control("send-prompt", msg.ready(), cx, Self::submit_prompt)),
+                    .when(sending, |d| {
+                        d.child(
+                            tool(
+                                u,
+                                "stop-chat",
+                                "stop",
+                                "Stop request  ·  Alt S",
+                                cx,
+                                |s, _| s.ui.stop_chat(),
+                            )
+                            .bg(u.status_error.opacity(0.10)),
+                        )
+                    })
+                    .when(!sending, |d| {
+                        d.child(u.send_control("send-prompt", msg.ready(), cx, Self::submit_prompt))
+                    }),
             )
     }
 }
@@ -914,13 +1025,38 @@ impl ForgeShell {
         } else if example {
             answer = answer.child(u.sub("Sierra example"));
         }
-        answer = answer.child(paragraph(u, a.text.clone(), full));
+        if !a.text.is_empty() {
+            answer = if a.exchange.is_some() {
+                answer.child(a.response(u, i, full, cx))
+            } else {
+                answer.child(paragraph(u, a.text.clone(), full))
+            };
+        }
+        if let Some(error) = &a.failure {
+            answer = answer.child(
+                col()
+                    .gap(u.p(6.))
+                    .p(u.p(11.))
+                    .rounded(u.p(10.))
+                    .bg(u.status_warning.opacity(0.08))
+                    .child(options::detail(u, error.clone()).text_color(u.text_primary))
+                    .when(!self.ui.models.running(), |d| {
+                        d.child(
+                            u.hit(format!("retry-{i}"), cx, move |s, cx| s.retry_prompt(i, cx))
+                                .gap(u.p(7.))
+                                .px(u.p(7.))
+                                .h(u.p(28.))
+                                .child(u.mark("refresh", 15., u.active()))
+                                .child(u.label("Review and retry", 13., u.active())),
+                        )
+                    }),
+            );
+        }
         if let Some(p) = &a.proposal {
-            answer = answer.child(p.card(u, i, w, self, cx)).child(paragraph(
-                u,
-                review::SUMMARY.into(),
-                full,
-            ));
+            answer = answer.child(p.card(u, i, w, self, cx));
+            if p.example() {
+                answer = answer.child(paragraph(u, review::SUMMARY.into(), full));
+            }
         }
         if !a.lines.is_empty() {
             let mut table = col().flex_none().gap(u.p(if full { 9. } else { 14. }));
@@ -975,6 +1111,9 @@ impl ForgeShell {
                 )
                 .child(u.sub(format!("Lines {start}–{end}"))),
             )
+        }
+        if a.exchange.is_some() && a.text.is_empty() {
+            return answer;
         }
         let mut bar = row().gap(u.p(3.)).child(tool(
             u,

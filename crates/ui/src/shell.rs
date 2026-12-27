@@ -143,6 +143,9 @@ enum Sheet {
     Commit,
     Discard,
     Sessions,
+    ModelId,
+    AttachTab,
+    SharePrompt,
     LiveSessions,
     Agent(usize),
     Member(usize),
@@ -215,10 +218,9 @@ struct Session {
     staged: [bool; 3],
     changes: [bool; 3],
     extensions: extensions::Extensions,
-    preferences_scroll: [gpui::ScrollHandle; 2],
-    paused: [bool; 3],
-    permissions: [bool; 4],
-    route: usize,
+    preferences_scroll: gpui::ScrollHandle,
+    permissions: [bool; 2],
+    models: assistant::Models,
     offline: bool,
     read_only: bool,
     branch: usize,
@@ -388,7 +390,7 @@ impl ForgeShell {
                 staged: [true; 3],
                 changes: [true; 3],
                 terminals: 1,
-                permissions: [true, true, false, false],
+                permissions: [true, false],
                 ..Default::default()
             },
             profile: profile::Profile::default(),
@@ -555,6 +557,9 @@ impl ForgeShell {
     }
 
     fn open(&mut self, sheet: Option<Sheet>) {
+        if self.ui.sheet == Some(Sheet::SharePrompt) {
+            self.ui.models.pending = None;
+        }
         if self.ui.sheet == Some(Sheet::LiveSessions) {
             self.manager.dismiss();
             self.ui.restore_shell_focus = true;
@@ -564,7 +569,6 @@ impl ForgeShell {
         }
         if sheet.is_some() {
             self.ui.chats.menu = false;
-            self.ui.chats.routes = false;
         }
         self.ui.navigator = Default::default();
         self.ui.search = Default::default();
@@ -574,7 +578,7 @@ impl ForgeShell {
             self.ui.restore_shell_focus = true;
         }
         let closing_agent =
-            matches!(self.ui.sheet, Some(Sheet::Agent(_) | Sheet::Sessions)) && sheet.is_none();
+            matches!(self.ui.sheet, Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId)) && sheet.is_none();
         self.ui.sheet = sheet;
         self.ui.draft.clear();
         self.ui.selected = 0;
@@ -836,7 +840,10 @@ impl Render for ForgeShell {
                     self.ui.focus_assistant();
                 }
                 self.ui.chats.menu = false;
-                self.ui.chats.routes = false;
+                if l.active_environment == View::ModelCockpit || self.ui.last_view == Some(View::ModelCockpit) {
+                    self.ui.chats.option = None;
+                    self.ui.chats.options_scroll.scroll_to_item(0);
+                }
                 self.ui.chats.find = self.ui.chats.history;
             }
             self.focus_handle.focus(window, cx);

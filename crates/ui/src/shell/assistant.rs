@@ -1,28 +1,37 @@
 use super::*;
 mod conversation;
+mod models;
 mod options;
 mod page;
+mod provider;
+mod response;
+mod sharing;
+mod sheets;
+use options::role_name;
+pub(super) use provider::Models;
+use provider::Source;
 mod review;
 mod stream;
 pub(super) use conversation::Chats;
 use conversation::{Answer, Chat};
-use gpui::{AppContext, PathPromptOptions};
+use gpui::AppContext;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 pub(super) use options::AGENTS;
 pub(super) const PEOPLE: [&str; 5] = ["Aarushi", "Priya", "Maya", "Olivia", "Sahil"];
-pub(super) const ROUTES: [&str; 3] = ["Automatic", "Local model", "Hosted model"];
 
-/// References only. This shell has no provider and never reads or transmits attachments.
+/// Draft attachments remain references until a share preview is requested.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(super) struct Message {
     pub text: String,
     files: Vec<PathBuf>,
+    suggest_edit: bool,
 }
 impl Message {
     fn plain(s: &str) -> Self {
         Self {
             text: s.into(),
             files: vec![],
+            suggest_edit: false,
         }
     }
     fn attach(&mut self, path: PathBuf) {
@@ -48,14 +57,6 @@ impl Message {
     }
 }
 
-/// A platform file picker can finish after the user changes chats or projects.
-struct AttachmentTarget {
-    root: Option<PathBuf>,
-    chat: usize,
-    turn: usize,
-    mention: Option<String>,
-}
-
 impl Session {
     // A source citation and the review card are both Assistant requests to
     // open a file. Check before selecting it, including already open tabs.
@@ -73,51 +74,6 @@ impl Session {
         workspace.select(path, false);
         self.jump = Some(position);
         true
-    }
-
-    fn attach_picked(
-        &mut self,
-        target: AttachmentTarget,
-        root: &Option<PathBuf>,
-        paths: Vec<PathBuf>,
-    ) {
-        let same_project = target.root == *root;
-        let active = same_project && target.chat == self.chats.current;
-        let book = if same_project {
-            Some(&mut self.chats)
-        } else {
-            self.other_chats.get_mut(&target.root)
-        };
-        // Ignore a delayed selection if the original draft was already sent.
-        let Some(original) = book
-            .and_then(|b| b.items.get_mut(target.chat))
-            .filter(|c| c.turns.len() == target.turn)
-        else {
-            return;
-        };
-        let draft = if active {
-            &mut self.prompt
-        } else {
-            &mut original.draft
-        };
-        if !paths.is_empty()
-            && target.mention.as_ref() == Some(&draft.text)
-            && let Some(index) = draft.text.rfind('@')
-        {
-            draft.text.truncate(index);
-            if active {
-                self.composer = None;
-            }
-        }
-        for path in paths {
-            draft.attach(path);
-        }
-        if active
-            && self.sheet.is_none()
-            && self.last_view.is_some_and(|v| self.composer_visible(v))
-        {
-            self.show_chat();
-        }
     }
 
     fn assistant_visible(&self, active: View) -> bool {
@@ -227,7 +183,7 @@ impl ForgeShell {
                         s.ui.chats.reset_suggestions();
                     }
                     InputEvent::PressEnter { shift: false, .. }
-                        if s.ui.sheet.is_none() && !s.ui.chats.menu && !s.ui.chats.routes =>
+                        if s.ui.sheet.is_none() && !s.ui.chats.menu =>
                     {
                         s.ui.prompt.text = input.read(cx).text().to_string();
                         s.submit_prompt(cx);
@@ -255,59 +211,6 @@ impl ForgeShell {
             }
             self.ui.composer_focused = handle.is_focused(window);
         }
-    }
-    pub(super) fn attach_tab(&mut self, i: usize) {
-        if let Some(tab) = self.workspace.tabs.get(i) {
-            let file = if tab.scratch {
-                tab.path.clone()
-            } else {
-                self.workspace
-                    .root
-                    .as_ref()
-                    .map_or_else(|| tab.path.clone(), |root| root.join(&tab.path))
-            };
-            self.ui.prompt.attach(file);
-            self.ui.show_chat();
-        }
-    }
-    fn pick_attachments(&mut self, cx: &mut Context<Self>) {
-        self.pick_files(None, cx);
-    }
-    fn pick_mention(&mut self, cx: &mut Context<Self>) {
-        self.pick_files(Some(self.ui.prompt.text.clone()), cx);
-    }
-    fn pick_files(&mut self, mention: Option<String>, cx: &mut Context<Self>) {
-        let target = AttachmentTarget {
-            mention,
-            root: self.workspace.root.clone(),
-            chat: self.ui.chats.current,
-            turn: self.ui.chats.active().turns.len(),
-        };
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach files".into()),
-        });
-        cx.spawn(async move |view, cx| {
-            let result = dialog.await;
-            let _ = view.update(cx, |s, cx| {
-                match result {
-                    Ok(Ok(Some(paths))) => s.ui.attach_picked(target, &s.workspace.root, paths),
-                    Ok(Ok(None)) => return,
-                    _ => {
-                        s.core.lock().push_notification(
-                            NotificationLevel::Error,
-                            "File picker unavailable",
-                            Some("Type @ in a chat to attach an open tab.".into()),
-                        );
-                        s.open(Some(Sheet::Notifications));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
     pub(super) fn collaboration(&self, u: &Ui, full: bool, cx: &mut Context<Self>) -> Div {
         let mut people = row().justify_between().h(u.p(40.)).mx(u.p(4.));
@@ -504,36 +407,5 @@ mod tests {
             ui.chats.active().turns[0].0.summary(),
             "main.rs   ·   main.rs"
         );
-    }
-
-    #[test]
-    fn delayed_file_picker_only_updates_the_original_unsent_draft() {
-        let mut ui = Session::default();
-        let root = Some(PathBuf::from("one"));
-        let other = Some(PathBuf::from("two"));
-        let target = || AttachmentTarget {
-            root: root.clone(),
-            chat: 0,
-            turn: 0,
-            mention: None,
-        };
-        ui.create_chat();
-        ui.prompt = Message::plain("Original");
-        ui.create_chat();
-        ui.attach_picked(target(), &root, vec!["first.rs".into()]);
-        assert!(!ui.prompt.ready());
-        ui.switch_chat_project(root.clone(), &other);
-        ui.create_chat();
-        ui.attach_picked(target(), &other, vec!["second.rs".into()]);
-        assert!(!ui.prompt.ready());
-        ui.switch_chat_project(other, &root);
-        ui.switch_chat(0);
-        assert_eq!(
-            ui.prompt.summary(),
-            "Original   ·   first.rs   ·   second.rs"
-        );
-        ui.send(Answer::default());
-        ui.attach_picked(target(), &root, vec!["late.rs".into()]);
-        assert!(!ui.prompt.ready());
     }
 }

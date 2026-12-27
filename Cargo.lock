@@ -2029,6 +2029,7 @@ dependencies = [
  "chrono",
  "dunce",
  "forge-app-core",
+ "forge-assistant",
  "forge-common",
  "forge-extensions",
  "forge-live",

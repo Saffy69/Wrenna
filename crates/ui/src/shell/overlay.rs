@@ -38,7 +38,10 @@ impl Sheet {
             Logs => "Workspace logs",
             Commit => "Commit Changes",
             Discard => "Discard changes",
-            Sessions => "Agent previews",
+            Sessions => "Agent sessions",
+            SharePrompt => "Review request",
+            AttachTab => "Attach an open tab",
+            ModelId => "Choose a model",
             LiveSessions => "Live sessions",
             Agent(i) => AGENTS[i].0,
             Member(i) => PEOPLE[i],
@@ -69,6 +72,9 @@ impl Sheet {
             Logs => "log",
             Discard => "delete",
             Sessions => "bot",
+            SharePrompt => "lock",
+            AttachTab => "attach",
+            ModelId => "models",
             Agent(i) => ["agent0", "agent1", "agent2"][i],
             Metrics => "pulse",
             NewFile => "add-file",
@@ -77,6 +83,7 @@ impl Sheet {
     }
     fn field(self) -> Option<&'static str> {
         match self {
+            ModelId => Some("Search or enter a model ID"),
             Files => Some("Search by file name or path…"),
             Tabs => Some("Filter open tabs by name or path…"),
             Symbols => Some("Filter symbols and errors in this file…"),
@@ -241,18 +248,8 @@ impl ForgeShell {
             cx.notify();
             return;
         }
-        if let Some(Agent(i)) = self.ui.sheet
-            && !ctrl
-            && !key.modifiers.alt
-            && !key.modifiers.shift
-            && matches!(key.key.as_str(), "space" | "enter")
-        {
-            if key.key == "space" {
-                self.ui.paused[i] = !self.ui.paused[i];
-            } else if !self.ui.paused[i] {
-                self.open(None);
-                self.ui.agent_draft(i);
-            }
+        if self.assistant_sheet_key(key, cx) {
+            window.prevent_default();
             cx.stop_propagation();
             cx.notify();
             return;
@@ -520,7 +517,7 @@ impl ForgeShell {
             .w(u.p(match sheet {
                 Diff => (u.width - 90.).min(870.),
                 Shortcuts => 560.,
-                LiveSessions => (u.width - 32.).min(582.),
+                LiveSessions | SharePrompt | Sessions | ModelId | AttachTab => (u.width - 32.).min(582.),
                 Palette | Tabs | Files | Symbols | SearchProject => 652.,
                 Notifications => 422.,
                 _ => 480.,
@@ -607,6 +604,9 @@ impl ForgeShell {
                         .bg(u.text_primary.opacity(0.075)),
                 ),
         );
+        if sheet == SharePrompt {
+            return self.present_sheet(u, sheet, self.share_panel(u, panel, cx), cx);
+        }
         if sheet == Shortcuts {
             return self.present_sheet(u, sheet, panel.child(self.shortcut_list(u, cx)), cx);
         }
@@ -629,6 +629,9 @@ impl ForgeShell {
                             .aria_label(sheet.title()),
                     ),
             );
+        }
+        if matches!(sheet, ModelId | AttachTab | Sessions) {
+            return self.present_sheet(u, sheet, panel.child(self.assistant_choices(u, sheet, cx)), cx);
         }
         let mut body = col()
             .id(format!("sheet-{}", sheet.title()))
@@ -931,45 +934,17 @@ impl ForgeShell {
                 }
             }
             Agent(i) => {
-                let paused = self.ui.paused[i];
-                let (_, task, command) = AGENTS[i];
+                let (name, task, _) = AGENTS[i];
                 body = body
-                    .child(note("This role is a preview. No agent is running."))
-                    .child(note(&format!("{task} with {command}. The command opens as a draft. Press Enter in Chat to send it.")))
-                    .when(!paused, |d| d.child(item(
-                        u.hit("agent-draft", cx, move |s, _| {
-                            s.open(None);
-                            s.ui.agent_draft(i);
-                        }),
-                        "compose",
-                        &format!("Draft {command} in a new chat"),
-                    ).child(space()).child(u.sub("Enter"))))
+                    .child(note(task))
+                    .child(note("This role guides the model’s response. Start with an editable draft and review each request before sending."))
                     .child(item(
-                        u.hit("pause", cx, move |s, _| s.ui.paused[i] = !s.ui.paused[i]),
-                        if paused { "play" } else { "pause" },
-                        if paused { "Resume preview" } else { "Pause preview" },
-                    ).child(space()).child(u.sub("Space")));
+                        u.hit("agent-draft", cx, move |s, cx| s.start_role(i, cx)),
+                        "compose",
+                        &format!("Start a {name} chat"),
+                    ).child(space()).child(u.sub("Enter")));
             }
-            Sessions => {
-                body = body.child(note(
-                    "No agents are running. Choose a role to preview its local command.",
-                ));
-                for (i, (name, _, command)) in AGENTS.iter().enumerate() {
-                    body = body.child(
-                        item(
-                            u.hit(*name, cx, move |s, _| s.open(Some(Agent(i)))),
-                            Agent(i).glyph(),
-                            name,
-                        )
-                        .child(space())
-                        .child(u.sub(if self.ui.paused[i] {
-                            "Paused"
-                        } else {
-                            *command
-                        })),
-                    );
-                }
-            }
+            Sessions | SharePrompt | ModelId | AttachTab => unreachable!("dedicated assistant panel"),
             Share => {
                 body = body
                     .child(note(

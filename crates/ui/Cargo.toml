@@ -9,6 +9,7 @@ rust-version.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 forge-app-core.workspace = true
+forge-assistant.workspace = true
 forge-common.workspace = true
 forge-extensions.workspace = true
 forge-live.workspace = true

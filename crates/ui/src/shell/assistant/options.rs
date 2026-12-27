@@ -1,44 +1,80 @@
-//! Assistant sections share the current conversation. Models and agent roles
-//! are preferences and examples only. No provider, job or process is started.
+//! Assistant roles, local permissions and connection controls.
 use super::*;
+use forge_assistant::Role;
 
 pub(in crate::shell) const AGENTS: [(&str, &str, &str); 3] = [
-    ("Developer Agent", "Outline the active file", "/outline"),
-    ("Reviewer Agent", "Summarize Git changes", "/changes"),
-    ("Researcher Agent", "List open files", "/files"),
+    (
+        "Developer",
+        "Plan an implementation and suggest how to test it.",
+        "Help me implement ",
+    ),
+    (
+        "Reviewer",
+        "Find defects, regressions and missing tests.",
+        "Review the attached code for ",
+    ),
+    (
+        "Researcher",
+        "Trace behavior and separate evidence from assumptions.",
+        "Explain how ",
+    ),
 ];
 
+const ROLES: [Role; 3] = [Role::Developer, Role::Reviewer, Role::Researcher];
+
+pub(super) fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Developer => AGENTS[0].0,
+        Role::Reviewer => AGENTS[1].0,
+        Role::Researcher => AGENTS[2].0,
+    }
+}
+
 #[derive(Clone, Copy)]
-enum Item {
+pub(super) enum Item {
     Agent(usize),
     Sessions,
     Tool(usize),
-    Route(usize),
+    Source(Source),
+    ChooseModel,
+    Refresh,
     Cockpit,
 }
 
-// Keep the same ordering for pointer actions, focus and keyboard navigation.
-// Local permissions come first. The other two switches are previews only.
+// Pointer actions, keyboard navigation and focus use this same ordering.
 const AGENT_ITEMS: &[Item] = &[
     Item::Agent(0),
     Item::Agent(1),
     Item::Agent(2),
     Item::Sessions,
 ];
-const TOOL_ITEMS: &[Item] = &[Item::Tool(0), Item::Tool(2), Item::Tool(1), Item::Tool(3)];
+const TOOL_ITEMS: &[Item] = &[Item::Tool(0), Item::Tool(1)];
 const MODEL_ITEMS: &[Item] = &[
-    Item::Route(0),
-    Item::Route(1),
-    Item::Route(2),
+    Item::Source(Source::Offline),
+    Item::Source(Source::Ollama),
+    Item::Source(Source::Launch),
+    Item::ChooseModel,
+    Item::Refresh,
     Item::Cockpit,
 ];
 
 impl Session {
-    fn option_items(&self) -> &'static [Item] {
+    pub(super) fn option_items(&self) -> &'static [Item] {
+        if self.last_view == Some(View::ModelCockpit) || self.assistant == 3 {
+            return if self.models.provider().is_some() {
+                MODEL_ITEMS
+            } else {
+                &[
+                    Item::Source(Source::Offline),
+                    Item::Source(Source::Ollama),
+                    Item::Source(Source::Launch),
+                    Item::Cockpit,
+                ]
+            };
+        }
         match self.assistant {
             1 => AGENT_ITEMS,
             2 => TOOL_ITEMS,
-            3 => MODEL_ITEMS,
             _ => &[],
         }
     }
@@ -68,6 +104,9 @@ impl Session {
 
     pub(in crate::shell) fn agent_draft(&mut self, i: usize) {
         self.assistant_draft(AGENTS[i].2);
+        let chat = self.chats.active_mut();
+        chat.role = ROLES[i];
+        chat.agent = true;
     }
 
     pub(in crate::shell) fn assistant_draft(&mut self, body: &str) {
@@ -79,18 +118,31 @@ impl Session {
 }
 
 impl ForgeShell {
-    fn activate_option(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn activate_option(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(&item) = self.ui.option_items().get(index) else {
             return;
         };
-        self.ui.focus_assistant();
+        self.ui.focus_request = Some(FocusTarget::AssistantOptions);
         self.ui.chats.option = Some(index);
         match item {
             Item::Agent(i) => self.open(Some(Sheet::Agent(i))),
             Item::Sessions => self.open(Some(Sheet::Sessions)),
             Item::Tool(i) => self.ui.permissions[i] = !self.ui.permissions[i],
-            Item::Route(i) => self.ui.route = i,
-            Item::Cockpit => self.run_command("env.model_cockpit", cx),
+            Item::Source(source) => {
+                if self.ui.models.source != source || self.ui.models.issue.is_some() {
+                    self.ui.activate_provider(source);
+                }
+            }
+            Item::ChooseModel => self.open(Some(Sheet::ModelId)),
+            Item::Refresh => self.refresh_models(cx),
+            Item::Cockpit if self.ui.last_view == Some(View::ModelCockpit) => {
+                self.ui.show_chat();
+                self.run_command("env.ai", cx);
+            }
+            Item::Cockpit => {
+                self.ui.chats.option = None;
+                self.run_command("env.model_cockpit", cx)
+            }
         }
     }
 
@@ -107,6 +159,10 @@ impl ForgeShell {
                 self.ui.chats.options_scroll.scroll_to_item(0);
             }
             "end" | "pagedown" => self.ui.choose_option(self.ui.option_items().len() - 1),
+            "escape" if self.ui.last_view == Some(View::ModelCockpit) => {
+                self.ui.show_chat();
+                self.run_command("env.ai", cx);
+            }
             "escape" => self.ui.show_chat(),
             "enter" | "space" => {
                 if let Some(i) = self.ui.chats.option {
@@ -130,21 +186,21 @@ impl ForgeShell {
         let compact = !full || width < 500. * u.type_scale;
         let tiny = width < 355. * u.type_scale;
         let page = self.ui.assistant;
+        if page == 3 {
+            return self.model_options(u, width, false, cx);
+        }
         let book = &self.ui.chats;
         let scroll = &book.options_scroll;
         let (title, subtitle) = match page {
             1 => (
-                "Agent previews",
-                "Explore a role and draft a local command. No agents are running.",
+                "Agent roles",
+                "Choose how the model should help. Each role starts a new chat with an editable draft.",
             ),
             2 => (
                 "Tool permissions",
-                "Local permissions apply to all projects until you quit Forge.",
+                "These permissions apply across projects until you quit. Models cannot run commands or browse your workspace.",
             ),
-            _ => (
-                "Model routing",
-                "No provider connected. Your selection updates the composer preview only.",
-            ),
+            _ => unreachable!(),
         };
         let back = u
             .hit("back-to-chat", cx, |s, _| s.ui.show_chat())
@@ -176,8 +232,8 @@ impl ForgeShell {
             .child(heading)
             .child(detail(u, subtitle));
         if book.review_permissions {
-            let ready = self.ui.permissions[0] && self.ui.permissions[2];
-            let hint = match (self.ui.permissions[0], self.ui.permissions[2]) {
+            let ready = self.ui.permissions[0] && self.ui.permissions[1];
+            let hint = match (self.ui.permissions[0], self.ui.permissions[1]) {
                 (false, false) => "Enable Read files and Edit files to change the editor.",
                 (false, true) => "Enable Read files to check the original file.",
                 (true, false) => "Enable Edit files to change the editor without saving.",
@@ -234,38 +290,16 @@ impl ForgeShell {
                     (
                         "doc",
                         "Read files",
-                        "Use /outline, open source links and check files before edits.",
-                    ),
-                    (
-                        "search",
-                        "Search workspace",
-                        "Preview access to project search.",
+                        "Attach open text tabs, use /outline, open source links and check edits.",
                     ),
                     (
                         "editor",
                         "Edit files",
                         "Apply or undo reviewed changes without saving.",
                     ),
-                    (
-                        "log",
-                        "Run terminal",
-                        "Preview requests for shell commands.",
-                    ),
                 ][i],
-                Item::Route(i) => (
-                    ["swap", "box", "globe"][i],
-                    ROUTES[i],
-                    [
-                        "Choose a model based on the task.",
-                        "Prefer a model on this computer.",
-                        "Prefer a model from a remote provider.",
-                    ][i],
-                ),
-                Item::Sessions | Item::Cockpit => {
-                    let (label, arrow) = match item {
-                        Item::Sessions => ("View all previews", "right"),
-                        _ => ("Open Model Cockpit", "diagonal"),
-                    };
+                Item::Sessions => {
+                    let label = "View agent sessions";
                     body = body.child(
                         hit.mt(u.p(7.))
                             .aria_label(label)
@@ -274,13 +308,13 @@ impl ForgeShell {
                                 u.label(label, 13.5, u.active())
                                     .font_weight(FontWeight::MEDIUM),
                             )
-                            .child(u.mark(arrow, 15., u.active())),
+                            .child(u.mark("right", 15., u.active())),
                     );
                     continue;
                 }
+                _ => unreachable!(),
             };
-            let paused = matches!(item, Item::Agent(i) if self.ui.paused[i]);
-            let tone = if paused { u.text_muted } else { u.active() };
+            let tone = u.active();
             let mut entry = hit
                 .aria_label(name)
                 .when(!tiny, |d| {
@@ -305,19 +339,10 @@ impl ForgeShell {
                             u.label(name, if compact { 13.5 } else { 14.5 }, u.text_primary)
                                 .font_weight(FontWeight::MEDIUM),
                         )
-                        .child(detail(
-                            u,
-                            if paused {
-                                "Preview paused"
-                            } else {
-                                description
-                            },
-                        )),
+                        .child(detail(u, description)),
                 );
             entry = match item {
-                Item::Agent(i) => entry
-                    .when(!compact, |d| d.child(u.sub(AGENTS[i].2)))
-                    .child(u.icon("right", 14.)),
+                Item::Agent(_) => entry.child(u.icon("right", 14.)),
                 Item::Tool(i) => {
                     let on = self.ui.permissions[i];
                     entry
@@ -325,31 +350,10 @@ impl ForgeShell {
                         .aria_value(if on { "Enabled" } else { "Disabled" })
                         .child(u.switch_track(name, on))
                 }
-                Item::Route(i) => {
-                    let on = self.ui.route == i;
-                    entry.aria_selected(on).child(
-                        row()
-                            .flex_none()
-                            .justify_center()
-                            .size(u.p(18.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if on { u.accent_primary } else { u.text_muted })
-                            .when(on, |d| {
-                                d.bg(u.accent_primary).child(u.dot(7., gpui::white()))
-                            }),
-                    )
-                }
                 _ => unreachable!(),
             };
-
-            let tools = page == 2;
-            let first = index == 0 || (tools && index == 2);
-            let last = if tools {
-                index == 1 || index == 3
-            } else {
-                index == 2
-            };
+            let first = index == 0;
+            let last = if page == 2 { index == 1 } else { index == 2 };
             let group_row = col()
                 .flex_none()
                 .px(u.p(4.))
@@ -362,12 +366,7 @@ impl ForgeShell {
                 })
                 .when(last, |d| d.rounded_b(u.p(13.)).border_b_1().pb(u.p(4.)))
                 .child(entry);
-            body = body.child(col().flex_none()
-                .when(tools && index == 2, |d| d
-                    .mt(u.p(if compact { 19. } else { 26. }))
-                    .child(u.title("Preview only").mb(u.p(5.)))
-                    .child(detail(u, "No provider connected. These switches cannot search files or run commands.").mb(u.p(12.))))
-                .child(group_row));
+            body = body.child(group_row);
         }
         row()
             .flex_1()
@@ -388,13 +387,13 @@ impl ForgeShell {
     }
 }
 
-fn detail(u: &Ui, text: &'static str) -> Div {
+pub(super) fn detail(u: &Ui, text: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
         .text_color(u.text_secondary)
         .text_size(u.p(13. * u.type_scale))
         .line_height(u.p(19. * u.type_scale))
-        .child(text)
+        .child(text.into())
 }
 
 #[cfg(test)]
@@ -406,8 +405,8 @@ mod tests {
         let mut ui = Session::default();
         ui.create_chat();
         ui.prompt = Message::plain("Keep my draft");
-        for (read, edit, expected) in [(false, false, 0), (false, true, 0), (true, false, 2)] {
-            let permissions = [read, false, edit, false];
+        for (read, edit, expected) in [(false, false, 0), (false, true, 0), (true, false, 1)] {
+            let permissions = [read, edit];
             ui.permissions = permissions;
             ui.review_tools();
             assert!(ui.chats.review_permissions);
@@ -434,6 +433,7 @@ mod tests {
             ui.assistant_mode(1);
             ui.agent_draft(i);
             assert_eq!(ui.prompt, Message::plain(command));
+            assert_eq!(ui.chats.active().role, ROLES[i]);
             assert_eq!(ui.assistant, 0);
             assert!(ui.chats.active().turns.is_empty());
         }

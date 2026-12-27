@@ -1,5 +1,6 @@
-//! The offline proposal is made against the bundled Sierra source. Display,
-//! clipboard and editor all use that same pair of immutable snapshots.
+//! The diff, clipboard and editor use the same pair of immutable snapshots.
+//! The bundled example may open its known file. A model may only update the
+//! original, still-open project buffer after an explicit review.
 use super::*;
 use gpui::{ClipboardItem, EntityId, StyledText};
 use gpui_component::{Rope, RopeExt, Theme, highlighter::SyntaxHighlighter};
@@ -28,6 +29,9 @@ struct Line {
 
 pub(super) struct Proposal {
     root: PathBuf,
+    original: Option<sharing::Snapshot>,
+    page: usize,
+    scroll: gpui::ScrollHandle,
     after: String,
     pub patch: String,
     lines: Vec<Line>,
@@ -56,17 +60,42 @@ enum Action {
 }
 
 const PERMISSION: &str = "Enable Read files and Edit files in Tools to change the editor.";
-const STALE: &str = "main.rs has changed. Review it in the editor before applying this example.";
-const DISK: &str = "The original main.rs is missing, read-only or changed on disk.";
-const PROJECT: &str = "This edit only works in the installed Sierra example.";
+const STALE: &str =
+    "This tab changed or was closed. Review it in the editor and request a fresh suggestion.";
+const DISK: &str = "The file is missing, read-only or changed on disk. Review it in the editor.";
+const PROJECT: &str = "This suggestion belongs to another project or buffer.";
 
 impl Proposal {
     pub(super) fn new(root: &Path) -> Self {
-        let after = BASE.replacen(OLD, NEW, 1);
-        let diff = TextDiff::from_lines(BASE, &after);
+        Self::build(root, None, BASE.replacen(OLD, NEW, 1))
+    }
+
+    pub(super) fn suggested(snapshot: sharing::Snapshot, after: String) -> Self {
+        Self::build(&snapshot.root.clone(), Some(snapshot), after)
+    }
+
+    pub(super) fn example(&self) -> bool {
+        self.original.is_none()
+    }
+
+    fn path(&self) -> &Path {
+        self.original.as_ref().map_or(Path::new(FILE), |s| &s.path)
+    }
+
+    fn before(&self) -> &str {
+        self.original.as_ref().map_or(BASE, |s| &s.before)
+    }
+
+    fn build(root: &Path, original: Option<sharing::Snapshot>, after: String) -> Self {
+        let path = original.as_ref().map_or(Path::new(FILE), |s| &s.path);
+        let name = path.to_string_lossy().replace('\\', "/");
+        let before = original.as_ref().map_or(BASE, |s| &s.before);
+        let diff = TextDiff::configure()
+            .timeout(Duration::from_millis(30))
+            .diff_lines(before, after.as_str());
         let mut unified = diff.unified_diff();
         unified
-            .header("a/src/main.rs", "b/src/main.rs")
+            .header(&format!("a/{name}"), &format!("b/{name}"))
             .context_radius(1);
         let mut lines = Vec::new();
         for hunk in unified.iter_hunks() {
@@ -78,9 +107,13 @@ impl Proposal {
                 });
             }
         }
+        let patch = unified.to_string();
         Self {
             root: root.to_owned(),
-            patch: unified.to_string(),
+            original,
+            page: 0,
+            scroll: Default::default(),
+            patch,
             lines,
             after,
             syntax: OnceCell::new(),
@@ -97,9 +130,11 @@ impl Proposal {
     }
 
     fn target(&self, ws: &Workspace) -> Option<usize> {
-        ws.tabs
-            .iter()
-            .position(|t| !t.scratch && t.path == Path::new(FILE))
+        ws.tabs.iter().position(|t| {
+            !t.scratch
+                && t.path == self.path()
+                && self.original.as_ref().is_none_or(|s| t.id == s.buffer)
+        })
     }
 
     fn status(&self, ws: &Workspace, cx: &App) -> Status {
@@ -107,12 +142,42 @@ impl Proposal {
             return Status::Discarded;
         }
         let Some(tab) = self.target(ws).map(|i| &ws.tabs[i]) else {
-            return Status::Pending;
+            return if self.example() {
+                Status::Pending
+            } else {
+                Status::Changed
+            };
         };
         if !matches!(tab.surface, editor::Surface::Text) {
             return Status::Changed;
         }
         let live = tab.state.as_ref().map(|state| state.read(cx).text());
+        if let Some(snapshot) = &self.original {
+            if tab.body == snapshot.disk {
+                if live.map_or_else(
+                    || tab.endings.load(&tab.body) == snapshot.before,
+                    |text| text == snapshot.before.as_str(),
+                ) {
+                    return Status::Pending;
+                }
+                if tab
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| Some(state.entity_id()) == self.applied_to)
+                    && live.is_some_and(|text| text == self.after.as_str())
+                {
+                    return Status::Applied;
+                }
+            }
+            if self.applied_to.is_some()
+                && !tab.dirty
+                && live.is_some_and(|text| text == self.after.as_str())
+                && tab.endings.load(&tab.body) == self.after
+            {
+                return Status::Saved;
+            }
+            return Status::Changed;
+        }
         if !tab.dirty && live == tab.saved.as_ref() {
             if tab.body == BASE && live.is_none_or(|text| text == BASE) {
                 return Status::Pending;
@@ -133,20 +198,24 @@ impl Proposal {
         Status::Changed
     }
 
-    fn check_disk(&self, ws: &Workspace, permissions: &[bool; 4]) -> Result<(), &'static str> {
-        if ws.root.as_ref() != Some(&self.root) || !ws.is_sierra() {
+    fn check_disk(&self, ws: &Workspace, permissions: &[bool; 2]) -> Result<(), &'static str> {
+        if ws.root.as_ref() != Some(&self.root)
+            || (self.example() && !ws.is_sierra())
+            || (!self.example() && self.target(ws).is_none())
+        {
             return Err(PROJECT);
         }
-        if !(permissions[0] && permissions[2]) {
+        if !(permissions[0] && permissions[1]) {
             return Err(PERMISSION);
         }
-        let path = Path::new(FILE);
+        let path = self.path();
+        let disk = self.original.as_ref().map_or(BASE, |s| &s.disk);
         let meta = editor::checked_file(&self.root, path)
             .and_then(std::fs::metadata)
             .map_err(|_| DISK)?;
         if meta.permissions().readonly()
-            || meta.len() != BASE.len() as u64
-            || editor::preview(&self.root, path).map_err(|_| DISK)? != BASE
+            || meta.len() != disk.len() as u64
+            || editor::preview(&self.root, path).map_err(|_| DISK)? != disk
         {
             return Err(DISK);
         }
@@ -157,17 +226,17 @@ impl Proposal {
         &mut self,
         action: Action,
         ws: &mut Workspace,
-        permissions: &[bool; 4],
+        permissions: &[bool; 2],
         wrap: bool,
         window: &mut Window,
         cx: &mut Context<ForgeShell>,
     ) -> Result<(), &'static str> {
         self.check_disk(ws, permissions)?;
         let next = match (action, self.status(ws, cx)) {
-            (Action::Apply, Status::Pending) if self.after != BASE => self.after.as_str(),
-            (Action::Undo, Status::Applied) => BASE,
+            (Action::Apply, Status::Pending) if self.after != self.before() => self.after.as_str(),
+            (Action::Undo, Status::Applied) => self.before(),
             (Action::Apply, Status::Applied | Status::Saved) => {
-                return Err("This edit is already in main.rs.");
+                return Err("This change is already in the editor.");
             }
             (Action::Apply, Status::Discarded) => {
                 return Err("Restore this suggestion before applying it.");
@@ -177,10 +246,14 @@ impl Proposal {
         };
         // Leave the selected file and any unrelated unsaved tabs alone. Use
         // the normal editor state and undo stack even for an unopened file.
-        let index = self.target(ws).unwrap_or_else(|| {
-            ws.tabs.push(editor::Tab::file(FILE.into(), BASE.into()));
-            ws.tabs.len() - 1
-        });
+        let index = match self.target(ws) {
+            Some(index) => index,
+            None if self.example() => {
+                ws.tabs.push(editor::Tab::file(FILE.into(), BASE.into()));
+                ws.tabs.len() - 1
+            }
+            None => return Err(STALE),
+        };
         let tab = &mut ws.tabs[index];
         if tab.state.is_none() {
             tab.init_text(wrap, window, cx);
@@ -188,7 +261,11 @@ impl Proposal {
         let state = tab.state.as_ref().unwrap();
         state.update(cx, |v, cx| {
             v.replace_all(next.to_owned(), window, cx);
-            v.set_cursor_position(lsp_types::Position::new(self.first_change(), 8), window, cx);
+            v.set_cursor_position(
+                lsp_types::Position::new(self.first_change(), if self.example() { 8 } else { 0 }),
+                window,
+                cx,
+            );
         });
         tab.dirty = tab.saved.as_ref() != Some(state.read(cx).text());
         self.applied_to = Some(state.entity_id());
@@ -204,20 +281,18 @@ impl ForgeShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.sierra_example() {
-            return;
-        }
+        let installed = self.sierra_example();
         let Some((_, answer)) = self.ui.chats.active_mut().turns.get_mut(i) else {
             return;
         };
         let Some(p) = &mut answer.proposal else {
             return;
         };
-        if self.workspace.root.as_ref() != Some(&p.root) {
+        if self.workspace.root.as_ref() != Some(&p.root) || (p.example() && !installed) {
             return;
         }
         if matches!(action, Action::Apply | Action::Undo)
-            && !(self.ui.permissions[0] && self.ui.permissions[2])
+            && !(self.ui.permissions[0] && self.ui.permissions[1])
         {
             self.ui.review_tools();
             return;
@@ -229,11 +304,9 @@ impl ForgeShell {
                 Some("Copied unified diff".into())
             }
             Action::Open => {
-                let position = (p.first_change(), 8);
-                if self
-                    .ui
-                    .select_source(&mut self.workspace, Path::new(FILE), position)
-                {
+                let position = (p.first_change(), if p.example() { 8 } else { 0 });
+                let path = p.path().to_owned();
+                if self.ui.select_source(&mut self.workspace, &path, position) {
                     self.run_command("env.editor", cx);
                 }
                 cx.notify();
@@ -279,7 +352,7 @@ impl ForgeShell {
 impl Action {
     fn control(self, u: &Ui, i: usize, cx: &mut Context<ForgeShell>) -> gpui::Stateful<Div> {
         let (name, tip) = match self {
-            Self::Open => ("Open in editor", "Open src/main.rs  ·  Ctrl Alt O"),
+            Self::Open => ("Open in editor", "Open in editor  ·  Ctrl Alt O"),
             Self::Copy => ("Copy unified diff", "Copy unified diff  ·  Ctrl Alt C"),
             Self::Apply => (
                 "Apply edit",
@@ -416,6 +489,116 @@ impl Proposal {
         body
     }
 
+    fn model_diff(&self, u: &Ui, i: usize, compact: bool, cx: &mut Context<ForgeShell>) -> Div {
+        // Paginate by bytes and rows, so even generated files with very
+        // long lines and thousands of newlines remain reviewable.
+        let mut parts = Vec::new();
+        let mut size = 0;
+        let mut pages = vec![0];
+        for line in &self.lines {
+            for range in response::pages(&line.text) {
+                if size + range.len() > 4096 || parts.len() - pages.last().copied().unwrap() >= 48 {
+                    pages.push(parts.len());
+                    size = 0;
+                }
+                size += range.len();
+                parts.push((line, range));
+            }
+        }
+        let page = self.page.min(pages.len() - 1);
+        let from = pages[page];
+        let to = pages.get(page + 1).copied().unwrap_or(parts.len());
+        let mut body = col()
+            .id(format!("diff-{i}"))
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .max_h(u.p((u.height * 0.38).clamp(145., 470.)))
+            .flex_none();
+        for (line, range) in &parts[from..to] {
+            let (sign, fg, bg) = match line.tag {
+                ChangeTag::Equal => ("", u.text_muted, u.bg_surface),
+                ChangeTag::Delete => (
+                    "−",
+                    u.color(0xff968e, 0xc83123),
+                    u.color(0x472c30, 0xfcece9),
+                ),
+                ChangeTag::Insert => (
+                    "+",
+                    u.color(0x68d9a4, 0x067b41),
+                    u.color(0x203b32, 0xe6f5ed),
+                ),
+            };
+            let label = if range.start == 0 {
+                (line.index + 1).to_string()
+            } else {
+                "…".into()
+            };
+            let value = &line.text[range.clone()];
+            body = body.child(
+                row()
+                    .flex_none()
+                    .items_start()
+                    .w_full()
+                    .pr(u.p(7.))
+                    .bg(bg)
+                    .child(
+                        u.label(label, 12., u.text_muted)
+                            .w(u.p(if compact { 43. } else { 54. }))
+                            .flex_none()
+                            .text_right(),
+                    )
+                    .child(
+                        u.label(sign, 13., fg)
+                            .w(u.p(22.))
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_center(),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family("JetBrains Mono")
+                            .text_size(u.p(if compact { 12. } else { 13. } * u.type_scale))
+                            .line_height(u.p(19. * u.type_scale))
+                            .child(value.replace('\r', "␍").replace('\t', "→   ")),
+                    ),
+            );
+        }
+        let mut result = col().flex_none().child(
+            div()
+                .relative()
+                .child(body)
+                .child(gpui_component::scroll::Scrollbar::vertical(&self.scroll)),
+        );
+        if pages.len() > 1 {
+            result = result.child(response::pager(
+                u,
+                &format!("diff-{i}"),
+                page,
+                pages.len(),
+                cx,
+                move |s, page| {
+                    if let Some(p) = &mut s.ui.chats.active_mut().turns[i].1.proposal {
+                        p.page = page;
+                        p.scroll.scroll_to_item(0);
+                    }
+                },
+            ));
+        }
+        if self.before().ends_with('\n') != self.after.ends_with('\n') {
+            result = result.child(
+                u.sub(if self.after.ends_with('\n') {
+                    "Adds final newline"
+                } else {
+                    "Removes final newline"
+                })
+                .p(u.p(6.)),
+            );
+        }
+        result
+    }
+
     pub(super) fn card(
         &self,
         u: &Ui,
@@ -436,17 +619,24 @@ impl Proposal {
             Status::Changed => "File changed",
             Status::Saved => "Saved",
         };
+        let path = self.path();
+        let file_name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let parent = path.parent().unwrap_or(Path::new("")).display().to_string();
         let header = row()
             .px(inset)
             .gap(u.p(if compact { 6. } else { 11. }))
             .h(u.p(39.))
-            .child(u.document(Path::new(FILE), 18.))
+            .child(u.document(path, 18.))
             .child(
-                u.label("main.rs", 14., u.text_primary)
+                u.label(file_name, 14., u.text_primary)
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .when(!compact, |d| {
-                d.child(u.label("src", 13., u.text_muted).ml(u.p(7.)))
+                d.child(u.label(parent, 13., u.text_muted).ml(u.p(7.)))
             })
             .child(space())
             .child(u.label(
@@ -478,7 +668,11 @@ impl Proposal {
             .child(header)
             .child(u.line())
             .when(status != Status::Discarded, |d| {
-                d.child(self.code(u, compact, cx))
+                if self.example() {
+                    d.child(self.code(u, compact, cx))
+                } else {
+                    d.child(self.model_diff(u, i, compact, cx))
+                }
             })
             .child(footer)
     }
@@ -492,9 +686,13 @@ impl Proposal {
         let (icon, label, color) = match self.status(&shell.workspace, cx) {
             Status::Discarded => ("reply", "Suggestion discarded", u.text_muted),
             Status::Applied => ("checked", "Applied in editor · Unsaved", u.status_success),
-            Status::Saved => ("checked", "Already in main.rs", u.status_success),
-            Status::Changed => ("warning", "Review changes in main.rs", u.status_warning),
-            Status::Pending if !shell.ui.permissions[0] || !shell.ui.permissions[2] => {
+            Status::Saved => ("checked", "Saved in editor", u.status_success),
+            Status::Changed => (
+                "warning",
+                "File changed · Request a new edit",
+                u.status_warning,
+            ),
+            Status::Pending if !shell.ui.permissions[0] || !shell.ui.permissions[1] => {
                 let permission = if !shell.ui.permissions[0] {
                     "Read files"
                 } else {
@@ -557,7 +755,6 @@ impl ForgeShell {
             || self.ui.assistant != 0
             || self.ui.chats.history
             || self.ui.chats.menu
-            || self.ui.chats.routes
         {
             return false;
         }
@@ -621,9 +818,9 @@ mod tests {
         let file = root.join(FILE);
         let ws = Workspace::new(Some(root.clone()), None);
         let proposal = Proposal::new(&root);
-        let enabled = [true, false, true, false];
+        let enabled = [true, true];
         assert_eq!(proposal.check_disk(&ws, &enabled), Ok(()));
-        for disabled in [[false, false, true, false], [true, false, false, false]] {
+        for disabled in [[false, true], [true, false]] {
             assert_eq!(proposal.check_disk(&ws, &disabled), Err(PERMISSION));
         }
         let other = Proposal::new(Path::new("another/Examples/Sierra"));

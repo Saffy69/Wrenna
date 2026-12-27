@@ -1,5 +1,4 @@
-//! Session-only history. Attachment paths are references, never prompts sent
-//! to a provider. The three slash commands use already visible UI state.
+//! Session-only history. Local slash commands use already visible UI state.
 use super::*;
 use chrono::{DateTime, Days, Local};
 use std::cmp::Reverse;
@@ -7,6 +6,10 @@ use std::cmp::Reverse;
 #[derive(Default)]
 pub(super) struct Answer {
     pub activity: String,
+    pub exchange: Option<provider::Exchange>,
+    pub failure: Option<String>,
+    pub page: usize,
+    pub scroll: gpui::ScrollHandle,
     pub detail: String,
     pub text: String,
     pub lines: Vec<(String, String)>,
@@ -22,6 +25,8 @@ pub(super) struct Chat {
     pub draft: Message,
     pub scroll: gpui::ScrollHandle,
     pub sample: bool,
+    pub role: forge_assistant::Role,
+    pub agent: bool,
     pub updated: DateTime<Local>,
 }
 impl Default for Chat {
@@ -32,6 +37,8 @@ impl Default for Chat {
             draft: Message::default(),
             scroll: gpui::ScrollHandle::new(),
             sample: false,
+            role: Default::default(),
+            agent: false,
             updated: Local::now(),
         }
     }
@@ -73,7 +80,10 @@ impl Answer {
             text.push_str(&format!("\n{}  {start}–{end}", file.display()));
         }
         if let Some(proposal) = &self.proposal {
-            text.push_str(&format!("\n\n{}\n{}", proposal.patch, review::SUMMARY));
+            text.push_str(&format!("\n\n{}", proposal.patch));
+            if proposal.example() {
+                text.push_str(&format!("\n{}", review::SUMMARY));
+            }
         }
         text
     }
@@ -84,7 +94,6 @@ pub(in crate::shell) struct Chats {
     pub current: usize,
     pub history: bool,
     pub menu: bool,
-    pub routes: bool,
     pub context: bool,
     pub query: Option<gpui::Entity<gpui_component::input::InputState>>,
     pub find: bool,
@@ -148,7 +157,6 @@ impl Chats {
         self.review_permissions = false;
         self.history = false;
         self.menu = false;
-        self.routes = false;
         self.query = None;
         self.find = false;
         self.notice = None;
@@ -162,6 +170,7 @@ impl Session {
         previous: Option<PathBuf>,
         next: &Option<PathBuf>,
     ) {
+        self.stop_chat();
         self.chats.reset_panels();
         self.composer = None;
         self.composer_focused = false;
@@ -213,6 +222,9 @@ impl Session {
         if to >= self.chats.items.len() {
             return;
         }
+        if to != self.chats.current {
+            self.stop_chat();
+        }
         self.chats.active_mut().draft = std::mem::take(&mut self.prompt);
         self.chats.current = to;
         if let Some(row) = self.chats.rail_row(to) {
@@ -229,6 +241,7 @@ impl Session {
             || self.prompt.ready()
             || !self.prompt.text.is_empty()
             || !self.chats.active().turns.is_empty()
+            || self.chats.active().agent
         {
             self.chats.items.push(Chat::default());
             self.switch_chat(self.chats.items.len() - 1);
@@ -324,6 +337,7 @@ fn sierra_history(root: &std::path::Path) -> Vec<Chat> {
             draft: Message {
                 text: "Also add a test for walks under an hour.".into(),
                 files: vec![root.join("src/trails.rs")],
+                suggest_edit: false,
             },
             ..Default::default()
         },
@@ -438,7 +452,7 @@ impl ForgeShell {
     }
 
     pub(super) fn submit_prompt(&mut self, cx: &mut Context<Self>) {
-        if !self.ui.prompt.ready() {
+        if !self.ui.prompt.ready() || self.ui.models.running() || self.ui.sheet.is_some() {
             return;
         }
         let answer = match self.ui.prompt.text.trim() {
@@ -458,10 +472,22 @@ impl ForgeShell {
             },
             "/changes" => Answer::changes(&self.project),
             "/outline" => self.outline_answer(),
+            text if text.starts_with('/') => {
+                self.ui.chats.notice = Some("Unknown local command. Use /outline, /changes or /files.".into());
+                return;
+            }
+            _ if self.ui.models.source != Source::Offline && !self.ui.chats.active().sample => {
+                self.review_prompt(cx);
+                return;
+            }
+            _ if self.ui.chats.active().sample && self.ui.models.source != Source::Offline => {
+                self.ui.chats.notice = Some("This example stays offline. Start a new chat with Ctrl N to use your model.".into());
+                return;
+            }
             _ => Answer {
                 activity: "Saved in this session".into(),
                 detail: "Attachments are references only. No files were read or sent.".into(),
-                text: "No model is connected. Use /outline, /changes or /files for a local workspace summary.".into(),
+                text: "Saved locally. Choose a model in Models, or use /outline, /changes or /files for a workspace summary.".into(),
                 ..Default::default()
             },
         };

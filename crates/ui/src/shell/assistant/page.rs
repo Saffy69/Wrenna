@@ -320,7 +320,6 @@ impl ForgeShell {
             .child(
                 u.button("assistant-more", "more", cx, move |s, _| {
                     s.ui.chats.menu = !opened;
-                    s.ui.chats.routes = false;
                 })
                 .size(u.p(29.))
                 .aria_label("More actions")

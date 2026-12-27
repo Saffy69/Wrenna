@@ -96,6 +96,9 @@ pub(super) enum Surface {
 }
 
 pub(super) struct Tab {
+    /// Reopening the same path creates a different buffer. A pending change
+    /// must never cross that boundary, even if both files contain equal text.
+    pub id: uuid::Uuid,
     pub path: PathBuf,
     pub body: String,
     pub endings: Endings,
@@ -184,6 +187,7 @@ impl Tab {
 
     pub(super) fn file(path: PathBuf, body: String) -> Self {
         Self {
+            id: uuid::Uuid::new_v4(),
             path,
             endings: Endings::detect(&body),
             saved: None,

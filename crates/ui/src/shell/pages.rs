@@ -1,5 +1,4 @@
 use super::*;
-use assistant::ROUTES;
 
 impl Ui {
     fn page(&self, icon: &str, title: &str, description: &str) -> Div {
@@ -587,100 +586,15 @@ impl ForgeShell {
             .child(self.layout_picker(u, &layout, cx))
     }
 
-    fn model_options(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
-        let mut routes = u.card().p(u.p(5.));
-        for (i, name) in ROUTES.iter().copied().enumerate() {
-            let selected = self.ui.route == i;
-            let (icon, detail) = [
-                ("swap", "Choose a model by task and availability"),
-                ("box", "Use a model running on this computer"),
-                ("globe", "Use a model hosted by a remote provider"),
-            ][i];
-            routes = routes.when(i != 0, |d| d.child(u.line())).child(
-                u.hit(name, cx, move |s, _| s.ui.route = i)
-                    .px(u.p(13.))
-                    .py(u.p(if u.height < 740. { 10. } else { 14. }))
-                    .gap(u.p(14.))
-                    .flex_none()
-                    .aria_selected(selected)
-                    .child(u.tile(icon, 34., u.ink()))
-                    .child(u.option_text(name, detail))
-                    .child(
-                        row()
-                            .size(u.p(18.))
-                            .justify_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if selected {
-                                u.accent_primary
-                            } else {
-                                u.text_muted
-                            })
-                            .when(selected, |d| {
-                                d.bg(u.accent_primary).child(u.dot(7., u.bg_canvas))
-                            }),
-                    ),
-            );
-        }
-        let context = u
-            .card()
-            .p(u.p(if u.height < 740. { 12. } else { 17. }))
-            .child(
-                row()
-                    .gap(u.p(12.))
-                    .child(u.tile("models", 39., u.ink()))
-                    .child(u.option_text(
-                        "No provider connected",
-                        "Prompts and file references stay in this session.",
-                    ))
-                    .child(
-                        u.hit("preview-chat", cx, |s, cx| {
-                            s.ui.show_chat();
-                            s.run_command("env.ai", cx)
-                        })
-                        .h(u.p(33.))
-                        .px(u.p(12.))
-                        .gap(u.p(6.))
-                        .bg(u.select())
-                        .child(
-                            u.label("Assistant", 13., u.active())
-                                .font_weight(FontWeight::MEDIUM),
-                        )
-                        .child(u.mark("arrow", 14., u.active())),
-                    ),
-            );
-        col()
-            .flex_none()
-            .gap(u.p(8.))
-            .child(u.group("Connection"))
-            .child(context)
-            .child(u.group("Default route"))
-            .child(routes)
-            .child(
-                row()
-                    .gap(u.p(7.))
-                    .pt(u.p(7.))
-                    .child(u.icon("info", 16.))
-                    .child(
-                        u.sub("This changes the assistant preview. No model requests are sent."),
-                    ),
-            )
-    }
-
     pub(super) fn preferences(&self, u: &Ui, view: View, cx: &mut Context<Self>) -> Div {
-        let (index, page, content) = match view {
-            View::ModelCockpit => (
-                1,
-                u.page("models", "Model Cockpit", "Routing preview"),
-                self.model_options(u, cx),
-            ),
-            _ => (
-                0,
-                u.page("settings", "Settings", "Saved on this device"),
-                self.settings(u, cx),
-            ),
-        };
-        let scroll = &self.ui.preferences_scroll[index];
+        if view == View::ModelCockpit {
+            return u
+                .page("models", "Model Cockpit", self.ui.models.summary())
+                .child(self.model_options(u, self.ui.docks.available, true, cx));
+        }
+        let page = u.page("settings", "Settings", "Saved on this device");
+        let content = self.settings(u, cx);
+        let scroll = &self.ui.preferences_scroll;
         let list = col()
             .flex_none()
             .w(u.p(self.ui.docks.available.min(850.)))
@@ -749,7 +663,7 @@ impl ForgeShell {
             files = files.child(u.sub("No open tabs").p(u.p(8.)));
         }
         let mut settings = u.card().p(u.p(4.));
-        let allowed = [self.ui.permissions[0], self.ui.permissions[2]]
+        let allowed = [self.ui.permissions[0], self.ui.permissions[1]]
             .into_iter()
             .filter(|v| *v)
             .count();
@@ -757,8 +671,8 @@ impl ForgeShell {
             (
                 3,
                 "models",
-                "Model routing",
-                ROUTES[self.ui.route].to_owned(),
+                "Model",
+                self.ui.models.label().to_owned(),
                 u.violet(),
             ),
             (
@@ -847,7 +761,7 @@ impl ForgeShell {
                     .py(u.p(15.))
                     .gap(u.p(9.))
                     .child(u.dot(7., u.text_muted))
-                    .child(u.sub("No provider connected")),
+                    .child(u.sub(self.ui.models.summary())),
             )
     }
 }
