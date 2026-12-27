@@ -70,7 +70,11 @@ impl Navigator {
         let mut groups: [Vec<usize>; 4] = Default::default();
         for (i, item) in self.entries.iter().enumerate() {
             let key = &item.key;
-            let name = key.rsplit('/').next().unwrap_or(key);
+            let name = match item.target {
+                Destination::File(_) => key.rsplit(std::path::is_separator).next(),
+                Destination::Code(_) => key.rsplit('/').next(),
+            }
+            .unwrap_or(key);
             let rank = if q.is_empty() || name == q {
                 0
             } else if name.starts_with(&q) {
@@ -455,11 +459,46 @@ mod tests {
         nav.entries = files(root, &nav.cancel);
         nav.filter("dstrs");
         assert_eq!(nav.entries.len(), 1);
+        let sep = std::path::MAIN_SEPARATOR;
         assert_eq!(
             nav.visible().next().unwrap().label,
-            "crates/deep/storage.rs"
+            format!("crates{sep}deep{sep}storage.rs")
         );
     }
+
+    #[test]
+    fn nested_filenames_outrank_directory_matches_before_the_result_limit() {
+        let mut nav = Navigator::default();
+        for i in 0..150 {
+            nav.entries.push(Entry::file(
+                Path::new("storage.rs").join(format!("{i}.txt")),
+            ));
+        }
+        let prefix = Path::new("tools").join("storage.rs.bak");
+        let exact = Path::new("ui").join("Storage.rs");
+        nav.entries.push(Entry::file(prefix.clone()));
+        nav.entries.push(Entry::file(exact.clone()));
+
+        nav.filter("storage.rs");
+        assert_eq!(nav.matches.len(), 150);
+        for (entry, expected) in nav.visible().zip([exact, prefix]) {
+            assert_eq!(entry.label, expected.display().to_string());
+            assert!(matches!(&entry.target, Destination::File(path) if path == &expected));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backslashes_are_part_of_unix_filenames() {
+        let mut nav = Navigator::default();
+        nav.entries.push(Entry::file(r"a\storage.rs".into()));
+        nav.entries.push(Entry::file("z/storage.rs".into()));
+        nav.filter("storage.rs");
+        assert_eq!(nav.matches, [1, 0]);
+        nav.filter(r"a\storage.rs");
+        assert_eq!(nav.matches, [0]);
+    }
+
     #[test]
     fn unsaved_symbols_include_nested_methods_and_syntax_problems() {
         let src = Rope::from("struct Foo;\nimpl Foo { fn run() {} }\nfn broken() { let x = ; }");

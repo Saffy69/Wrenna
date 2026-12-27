@@ -1234,9 +1234,10 @@ mod tests {
         ws.select(Path::new("tools/src/main.rs"), false);
         ws.select(Path::new("main.rs"), false);
         ws.add_scratch("src/main.rs".into());
+        let sep = std::path::MAIN_SEPARATOR;
         assert_eq!(ws.tab_context(0).as_deref(), Some("src"));
-        assert_eq!(ws.tab_context(3).as_deref(), Some("app/src"));
-        assert_eq!(ws.tab_context(4).as_deref(), Some("tools/src"));
+        assert_eq!(ws.tab_context(3), Some(format!("app{sep}src")));
+        assert_eq!(ws.tab_context(4), Some(format!("tools{sep}src")));
         assert_eq!(ws.tab_context(5), Some(ws.name()));
         assert_eq!(ws.tab_context(6).as_deref(), Some("Scratch 7"));
         assert!(ws.tab_context(1).is_none());
