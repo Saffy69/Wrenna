@@ -14,7 +14,7 @@ use gpui::{
 use parking_lot::Mutex;
 use std::{
     env,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -30,6 +30,13 @@ fn startup_paths(smoke: bool, profile: Option<PathBuf>) -> Result<ForgePaths> {
         return Ok(ForgePaths::from_dirs(dir.join("config"), dir.join("data")));
     }
     Ok(ForgePaths::resolve()?)
+}
+
+// App launchers can set the working directory to the user's home, a
+// filesystem root or the unpacked application folder. Don't index any of
+// these by accident. An explicit path (including ".") always takes priority.
+fn implicit_project(cwd: &Path, home: Option<&Path>, executable: Option<&Path>) -> bool {
+    cwd.parent().is_some() && home != Some(cwd) && executable.and_then(Path::parent) != Some(cwd)
 }
 
 fn main() -> Result<()> {
@@ -85,6 +92,11 @@ fn main() -> Result<()> {
         initial_core.set_environment(forge_common::EnvironmentView::Editor)?;
     } else if initial_core.active_workspace().is_none()
         && let Ok(current_directory) = std::env::current_dir()
+        && implicit_project(
+            &current_directory,
+            env::home_dir().as_deref(),
+            env::current_exe().ok().as_deref(),
+        )
         && let Err(error) = initial_core.open_workspace(current_directory)
     {
         tracing::warn!(%error, "Could not open the current directory as a workspace");
@@ -228,6 +240,18 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_launch_avoids_indexing_launcher_directories() {
+        let home = env::temp_dir().join("forge-user");
+        let package = home.join("FORGE");
+        let binary = package.join("forge");
+        let eligible = |dir: &Path| implicit_project(dir, Some(&home), Some(&binary));
+        assert!(!eligible(&home));
+        assert!(!eligible(&package));
+        assert!(!eligible(home.ancestors().last().unwrap()));
+        assert!(eligible(&home.join("project")));
+    }
 
     #[test]
     fn isolated_profile_only_applies_to_smoke_runs() {

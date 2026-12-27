@@ -34,7 +34,8 @@ impl ForgeShell {
         } else {
             "Add".into()
         };
-        let label = format!("{title} · {binding}");
+        let default = keyboard::default_display(default, os);
+        let label = format!("{title} · {default} · {binding}");
         let button = u
             .choice(
                 format!("record-{id}"),
@@ -49,15 +50,16 @@ impl ForgeShell {
                     }
                 },
             )
-            .aria_label(label)
-            .aria_selected(recording)
+            .aria_label(label.clone())
+            .tooltip(u.hint(label))
+            .aria_selected(selected)
             .flex_1()
             .min_w_0()
             .h_full()
             .gap(u.p(9.))
             .px(u.p(10.))
             .child(u.text(title).flex_1().min_w_0().text_ellipsis())
-            .child(u.sub(keyboard::display(default, os)))
+            .child(u.sub(default).flex_none())
             .child(
                 row()
                     .flex_none()
@@ -89,7 +91,7 @@ impl ForgeShell {
             .flex_none()
             .h(u.p(42.))
             .rounded(u.p(8.))
-            .when(selected && !recording, |r| r.bg(u.hover()))
+            .when(selected && !recording, |r| r.bg(u.select()))
             .child(button)
             .child(div().flex_none().w(u.p(32.)).when(custom.is_some(), |d| {
                 d.child(
@@ -156,7 +158,7 @@ impl ForgeShell {
                 .as_deref()
                 .unwrap_or("Press a shortcut to save it")
         } else if custom {
-            "↑ ↓   Select      Enter   Record      ⌫   Remove"
+            "↑ ↓  Select    Enter  Record    ⌫  Remove    Tab  Help"
         } else {
             "↑ ↓   Scroll      Tab   Customize"
         };
@@ -247,14 +249,24 @@ impl Ui {
             (
                 "Navigate",
                 &[
-                    ("Commands and files", "Ctrl K"),
+                    ("Commands and files", "Ctrl K / Ctrl Shift P"),
                     ("Open project", "Ctrl O"),
                     ("Find a file", "Ctrl P"),
                     ("Open tabs", "Ctrl Shift E"),
                     ("Find a symbol", "Ctrl Shift O"),
                     ("Search saved files", "Ctrl Shift F"),
-                    ("Back or forward", "Alt ← / →"),
+                    (
+                        "Back or forward",
+                        if os == gpui::OperatingSystem::Mac {
+                            "Ctrl ⌥ ← / →"
+                        } else {
+                            "Alt ← / →"
+                        },
+                    ),
                     ("Go to line and column", "Ctrl G"),
+                    ("Change picker and keep the query", "Tab / Shift Tab"),
+                    ("Select a result", "↑ ↓ / Page Up / Down"),
+                    ("Open or cancel", "Enter / Esc"),
                 ],
             ),
             (
@@ -274,6 +286,23 @@ impl Ui {
                     ("Toggle terminal", "Ctrl J / Ctrl `"),
                     ("Split editor", "Ctrl \\"),
                     ("Full screen", "F11"),
+                    ("Keyboard shortcuts", "F1"),
+                    ("Customize shortcuts", "F1 then Tab"),
+                ],
+            ),
+            (
+                "Terminal and source control",
+                &[
+                    ("Recall a command or return to the draft", "↑ / ↓"),
+                    ("Run the command", "Enter"),
+                    ("Return to the editor", "Esc"),
+                    ("Select a Git change", "↑ / ↓"),
+                    ("Stage or unstage a change", "Space"),
+                    ("Open a change", "Enter"),
+                    ("Return from the diff", "Backspace"),
+                    ("Review staged changes for commit", "Ctrl Enter"),
+                    ("Local branches", "Ctrl B"),
+                    ("Refresh changes", "Ctrl R"),
                 ],
             ),
             (
@@ -311,6 +340,10 @@ impl Ui {
                     ("Open matching thread", "Enter"),
                     ("Show or hide thread", "Ctrl R"),
                     ("Cancel quote, close panel or clear filter", "Esc"),
+                    ("Move between live session controls", "Tab / Shift Tab"),
+                    ("Preview an audio or video meeting", "Ctrl M / Ctrl Shift M"),
+                    ("Attach a file in a session", "Ctrl U"),
+                    ("Remove a session attachment", "Ctrl Shift U"),
                 ],
             ),
             (
@@ -349,6 +382,8 @@ impl Ui {
                     ("Replace", "Ctrl H"),
                     ("Suggestions and snippets", "Ctrl Space"),
                     ("Select next match", "Ctrl D"),
+                    ("Add a cursor above or below", "Ctrl Alt ↑ / ↓"),
+                    ("Fold or unfold all", "Ctrl Shift [ / ]"),
                     (
                         "Duplicate line",
                         if vim {
@@ -357,8 +392,9 @@ impl Ui {
                             "Ctrl Shift D / Alt Shift ↑ ↓"
                         },
                     ),
-                    ("Delete line", if vim { "dd" } else { "Ctrl Shift K" }),
-                    ("Undo or redo", "Ctrl Z / Y"),
+                    ("Delete line", "Ctrl Shift K"),
+                    ("Undo", "Ctrl Z"),
+                    ("Redo", "Ctrl Y / Ctrl Shift Z"),
                     ("Toggle comment", "Ctrl /"),
                     ("Format document", "Alt Shift F"),
                     ("Wrap long lines", "Alt Z"),
@@ -368,6 +404,11 @@ impl Ui {
             ),
         ];
         let mut content = col().flex_none().gap(self.p(8.));
+        if os == gpui::OperatingSystem::Mac {
+            content = content.child(
+                self.sub("Command shortcuts also accept Control. Replace also uses Ctrl H."),
+            );
+        }
         if !custom.is_empty() {
             content = content.child(self.title("Custom shortcuts"));
             let mut block = self.card().p(self.p(10.)).gap(self.p(8.));
@@ -377,9 +418,9 @@ impl Ui {
                 {
                     block = block.child(
                         row()
-                            .child(self.text(*title))
+                            .child(self.text(*title).flex_1())
                             .child(space())
-                            .child(self.sub(keyboard::display(&entry.chord, os))),
+                            .child(self.sub(keyboard::display(&entry.chord, os)).flex_none()),
                     );
                 }
             }
@@ -395,10 +436,18 @@ impl Ui {
                         .px(self.p(10.))
                         .flex_none()
                         .when(j > 0, |r| r.border_t_1().border_color(self.hairline()))
-                        .child(self.text(label))
-                        .child(space())
+                        .gap(self.p(10.))
                         .child(
-                            self.label(keys, 12., self.ink())
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(self.p(13.5 * self.type_scale))
+                                .line_height(self.p(18.5 * self.type_scale))
+                                .child(label),
+                        )
+                        .child(
+                            self.label(reference_keys(keys, os), 12., self.ink())
+                                .flex_none()
                                 .font_weight(FontWeight::MEDIUM)
                                 .px(self.p(7.))
                                 .py(self.p(2.))
@@ -410,5 +459,46 @@ impl Ui {
             content = content.child(group);
         }
         content
+    }
+}
+
+fn reference_keys(keys: &str, os: gpui::OperatingSystem) -> String {
+    if os != gpui::OperatingSystem::Mac {
+        return keys.into();
+    }
+    // Tab, window cycling, Spotlight, Hide and Vim redo use their own
+    // modifiers. Leave those native or modal combinations unambiguous.
+    match keys {
+        "Ctrl Tab"
+        | "Ctrl Shift Tab"
+        | "Ctrl Tab / Ctrl Shift Tab"
+        | "Ctrl M / Ctrl Shift M"
+        | "Ctrl Space"
+        | "u / Ctrl R"
+        | "Ctrl ⌥ ← / →" => keys.into(),
+        "Ctrl J / Ctrl `" => "⌘ J / Ctrl `".into(),
+        "Ctrl H" => "⌥ ⌘ F".into(),
+        "Ctrl Y / Ctrl Shift Z" => "⇧ ⌘ Z".into(),
+        "Insert · Ctrl R" => "⌘ R".into(),
+        _ => keys
+            .replace("Ctrl", "⌘")
+            .replace("Alt", "⌥")
+            .replace("Shift", "⇧"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::OperatingSystem::{Linux, Mac};
+
+    #[test]
+    fn mac_reference_preserves_native_and_modal_shortcuts() {
+        for keys in ["Ctrl Tab", "Ctrl Shift Tab", "Ctrl Space", "u / Ctrl R"] {
+            assert_eq!(reference_keys(keys, Mac), keys);
+        }
+        assert_eq!(reference_keys("Ctrl Shift F", Mac), "⌘ ⇧ F");
+        assert_eq!(reference_keys("Ctrl H", Mac), "⌥ ⌘ F");
+        assert_eq!(reference_keys("Ctrl H", Linux), "Ctrl H");
     }
 }

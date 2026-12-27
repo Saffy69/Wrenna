@@ -10,7 +10,8 @@ use gpui::{Keystroke, ObjectFit, StyledImage};
 use gpui_component::input::{Escape, MoveDown, MoveUp, Search};
 
 fn face(name: &str) -> Option<usize> {
-    assistant::PEOPLE.iter().position(|p| *p == name)
+    const FACES: [&str; 5] = ["Aarushi", "Priya", "Maya", "Olivia", "Sahil"];
+    FACES.iter().position(|p| *p == name)
 }
 fn avatar(u: &Ui, name: &str, size: f32, sample: bool) -> Div {
     let base = row()
@@ -27,7 +28,7 @@ fn avatar(u: &Ui, name: &str, size: f32, sample: bool) -> Div {
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_default();
     let hues = [0x507cae, 0x946586, 0x34786e, 0x695da0];
-    let hue = if name == "Safal" {
+    let hue = if sample && name == "You" {
         0
     } else {
         name.bytes().map(usize::from).sum::<usize>() % hues.len()

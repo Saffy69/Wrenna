@@ -11,31 +11,33 @@ use std::{
     path::{Component, Path},
 };
 
-const MAIN: &str = "use forge_core::{App, Result};\nuse forge_ui::{Window, Theme};\n\nfn main() -> Result<()> {\n    let mut app = App::new();\n\n    app.set_theme(Theme::System);\n    app.run()\n}";
-const EXAMPLES: [(&str, &str); 7] = [
-    ("src/main.rs", MAIN),
+const EXAMPLES: [(&str, &str); 6] = [
     (
-        "src/ui/ui.rs",
-        "use forge_ui::{Theme, Window};\n\npub fn setup(window: &mut Window) {\n    window.set_theme(Theme::System);\n}",
+        "src/main.rs",
+        include_str!("../../../../examples/Compass/src/main.rs"),
+    ),
+    (
+        "src/ui.rs",
+        include_str!("../../../../examples/Compass/src/ui.rs"),
     ),
     (
         "src/core/mod.rs",
-        "pub mod commands;\npub mod events;\npub mod state;\n\npub use state::App;",
+        include_str!("../../../../examples/Compass/src/core/mod.rs"),
     ),
     (
-        "src/components/button.rs",
-        "pub struct Button {\n    pub label: String,\n    pub disabled: bool,\n}",
-    ),
-    (
-        "src/utils/path.rs",
-        "use std::path::Path;\n\npub fn name(path: &Path) -> Option<&str> {\n    path.file_name()?.to_str()\n}",
+        "src/core/pace.rs",
+        include_str!("../../../../examples/Compass/src/core/pace.rs"),
     ),
     (
         "Cargo.toml",
-        "[package]\nname = \"forge\"\nversion = \"0.1.0\"\nedition = \"2024\"",
+        include_str!("../../../../examples/Compass/Cargo.toml"),
     ),
-    ("README.md", "# FORGE\n\nBuild. Collaborate. Innovate."),
+    (
+        "README.md",
+        include_str!("../../../../examples/Compass/README.md"),
+    ),
 ];
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Pane {
     #[default]
@@ -433,7 +435,7 @@ impl Workspace {
                     .to_string_lossy()
                     .into_owned()
             })
-            .unwrap_or_else(|| "forge".into())
+            .unwrap_or_else(|| "Compass".into())
     }
     pub fn rows(&self) -> &[(usize, PathBuf, bool)] {
         &self.entries
@@ -562,6 +564,32 @@ impl Workspace {
                 .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
         }
     }
+    pub fn refresh_after_git(&mut self) {
+        let Some(root) = self.root.as_ref() else {
+            return;
+        };
+        for tab in &mut self.tabs {
+            if tab.dirty || tab.scratch {
+                continue;
+            }
+            match Tab::open(root, &tab.path) {
+                Ok(next) if matches!(tab.surface, Surface::Text) && tab.body == next.body => {}
+                Ok(next) => *tab = next,
+                Err(err) => {
+                    let mut next = Tab::file(tab.path.clone(), String::new());
+                    next.surface = Surface::Unavailable(err.to_string());
+                    *tab = next;
+                }
+            }
+        }
+        if self.guide.is_some() {
+            self.guide = preview(root, Path::new("sierra.json"))
+                .ok()
+                .filter(|s| s.len() <= 128 * 1024);
+        }
+        self.refresh();
+    }
+
     pub fn refresh(&mut self) {
         self.entries = vec![(0, PathBuf::new(), true)];
         self.list(Path::new(""), 1);
@@ -720,7 +748,7 @@ impl Workspace {
     }
 }
 pub(super) fn sample_children(dir: &Path) -> Vec<(PathBuf, bool)> {
-    ["src", "src/components", "src/core", "src/ui", "src/utils"]
+    ["src", "src/core"]
         .into_iter()
         .chain(EXAMPLES.map(|e| e.0))
         .map(Path::new)

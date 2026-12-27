@@ -8,6 +8,9 @@ use std::{
     time::Instant,
 };
 
+mod history;
+mod repository;
+mod source_control;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -53,10 +56,13 @@ pub(super) struct ProjectTools {
     scroll: gpui::UniformListScrollHandle,
     focus_input: bool,
     pub last_command: String,
+    history: history::History,
     pub input: Option<gpui::Entity<gpui_component::input::InputState>>,
     diff: String,
     diff_path: String,
     diff_id: usize,
+    source: source_control::SourceControl,
+    changes_scroll: gpui::UniformListScrollHandle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,21 +146,44 @@ impl CommandOutput {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> io::Result<String> {
-    let result = quiet_command("git")
+fn git_command(root: &Path) -> Command {
+    let mut cmd = quiet_command("git");
+    // Launching FORGE from a hook or another Git process must not direct
+    // reads or writes at a different checkout, worktree or index.
+    for name in [
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+        "GIT_NAMESPACE",
+        "GIT_SHALLOW_FILE",
+    ] {
+        cmd.env_remove(name);
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
         .current_dir(root)
         .args([
             "--no-optional-locks",
             "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
-        ])
-        .args(args)
-        .output()?;
+        ]);
+    cmd
+}
+
+fn git(root: &Path, args: &[&str]) -> io::Result<String> {
+    let result = git_command(root).args(args).output()?;
     if !result.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&result.stderr).to_string(),
-        ));
+        let detail = String::from_utf8_lossy(&result.stderr);
+        return Err(io::Error::other(if detail.trim().is_empty() {
+            "Git rejected this operation. Review the repository and try again.".into()
+        } else {
+            detail.trim().chars().take(1024).collect::<String>()
+        }));
     }
     String::from_utf8(result.stdout).map_err(io::Error::other)
 }
@@ -191,12 +220,8 @@ fn changes(root: &Path) -> io::Result<(String, Vec<(String, String)>)> {
 fn diff(root: &Path, file: &str) -> io::Result<String> {
     let mut out = String::new();
     for staged in [false, true] {
-        let mut cmd = quiet_command("git");
-        cmd.current_dir(root).args([
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
+        let mut cmd = git_command(root);
+        cmd.args([
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -233,7 +258,7 @@ fn diff(root: &Path, file: &str) -> io::Result<String> {
         } else {
             "Working tree\n"
         });
-        out.push_str(&String::from_utf8_lossy(&bytes));
+        out.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]));
         if bytes.len() > 65536 {
             out.push_str("\n… Diff truncated at 64 KiB\n");
         }
@@ -388,6 +413,10 @@ impl ForgeShell {
         let Some(root) = self.workspace.root.clone() else {
             return;
         };
+        if self.project.writing_git() {
+            self.file_error("Wait for Git to finish before running a command.");
+            return;
+        }
         if self.project.running.is_some() {
             return;
         }
@@ -397,6 +426,7 @@ impl ForgeShell {
         let cancel = stop.clone();
         let latest = Arc::new(Mutex::new(None));
         let producer = latest.clone();
+        self.project.history.push(&cmd);
         self.project.last_command = cmd.clone();
         self.project.scroll = Default::default();
         self.project.output = Some(CommandOutput::new(String::new(), CommandState::Running));
@@ -498,6 +528,9 @@ impl ForgeShell {
                             .map(|(i, (_, path))| (PathBuf::from(path), i))
                             .collect();
                         t.rows = rows;
+                        if s.ui.sheet == Some(Sheet::GitStatus) {
+                            s.ui.selected = s.ui.selected.min(t.rows.len().saturating_sub(1));
+                        }
                     }
                     Err(e) => {
                         t.status = if e.to_string().contains("not a git repository") {
@@ -622,13 +655,27 @@ impl ForgeShell {
                             .h(u.p(32.))
                             .w_full()
                             .gap(u.p(9.))
+                            .when(modal && shell.ui.selected == i, |d| d.bg(u.select()))
                             .child(image)
                             .child(u.sub(file.clone()).flex_1().text_ellipsis_start())
-                            .child(u.label(
-                                code.trim().to_string(),
-                                12.,
-                                tint,
-                            )),
+                            .child(
+                                u.label(
+                                    if code == "??" {
+                                        "New"
+                                    } else if repository::staged(code) && repository::unstaged(code)
+                                    {
+                                        "Both"
+                                    } else if repository::staged(code) {
+                                        "Staged"
+                                    } else {
+                                        code.trim()
+                                    }
+                                    .to_owned(),
+                                    12.,
+                                    tint,
+                                ),
+                            )
+                            .when(modal, |d| d.child(shell.file_controls(u, file, code, cx))),
                         )
                     })
                     .collect()
@@ -636,7 +683,10 @@ impl ForgeShell {
         )
         .flex_1()
         .min_h_0()
-        .w_full();
+        .w_full()
+        .when(modal, |list| {
+            list.track_scroll(&self.project.changes_scroll)
+        });
         col()
             .flex_1()
             .h_full()
@@ -648,7 +698,7 @@ impl ForgeShell {
                     row()
                         .gap(u.p(8.))
                         .child(u.icon("branch", 17.))
-                        .child(u.title(self.branch_name()))
+                        .child(u.title(self.branch_name()).text_ellipsis_middle())
                         .child(space())
                         .child(
                             u.button("git-refresh", "refresh", cx, Self::refresh_git)
@@ -659,7 +709,11 @@ impl ForgeShell {
             .when(modal || self.project.rows.is_empty(), |d| {
                 d.child(u.sub(self.project.status.clone()).px(u.p(6.)))
             })
+            .when(modal, |d| d.child(self.git_notice(u)))
             .child(list)
+            .when(modal && !self.project.branch.is_empty(), |d| d
+                .child(self.git_controls(u, cx))
+                .child(u.sub("↑ ↓ Select   ·   Space Stage or unstage   ·   Enter Review   ·   Ctrl B Branches")))
     }
     pub(super) fn show_tools(&mut self, dock: Dock, cx: &mut Context<Self>) {
         let (view, visible) = {
@@ -959,11 +1013,17 @@ impl ForgeShell {
             }
             Dock::Problems => self.problems(u, cx),
             Dock::Changes => {
-                controls = controls.child(
-                    u.button("refresh-changes", "refresh", cx, Self::refresh_git)
-                        .size(u.p(26.))
-                        .tooltip(u.hint("Refresh Git status")),
-                );
+                controls = controls
+                    .child(
+                        u.button("manage-changes", "branch", cx, Self::git_status)
+                            .size(u.p(26.))
+                            .tooltip(u.hint("Stage, commit or switch branches")),
+                    )
+                    .child(
+                        u.button("refresh-changes", "refresh", cx, Self::refresh_git)
+                            .size(u.p(26.))
+                            .tooltip(u.hint("Refresh Git status")),
+                    );
                 self.project_git(u, cx, false)
             }
         };
@@ -988,6 +1048,20 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_targets_the_open_project_even_when_launched_from_a_git_hook() {
+        let cmd = git_command(Path::new("open-project"));
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("open-project")));
+        for name in [
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+        ] {
+            assert!(cmd.get_envs().any(|(k, v)| k == name && v.is_none()));
+        }
+    }
 
     #[test]
     fn project_processes_do_not_inherit_the_assistant_key() {

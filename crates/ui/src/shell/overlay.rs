@@ -2,13 +2,12 @@ mod picker;
 mod shortcuts;
 use super::*;
 use Sheet::*;
-use assistant::{AGENTS, PEOPLE};
+use assistant::AGENTS;
 use gpui::{AppContext, PathPromptOptions};
 use gpui_component::input::{Input, InputEvent, InputState};
-use tools::{BRANCHES, FILES};
 
 impl Sheet {
-    fn is_picker(self) -> bool {
+    pub(super) fn is_picker(self) -> bool {
         matches!(self, Palette | Tabs | Files | Symbols | SearchProject)
     }
 
@@ -27,28 +26,28 @@ impl Sheet {
             GoTo => "Go to line",
             SearchProject => "Search project",
             Palette => "Search commands and files",
-            Projects => "Open Project",
+            Projects => "Open project",
+            ProjectPath => "Open folder by path",
             NewMission => "New mission",
             EditMission(_) => "Edit mission draft",
             DeleteMission(_) => "Delete mission draft",
             Notifications => "Notifications",
-            Share => "Share Session",
             Profile => "Profile and GitHub",
             Pro => "About Forge",
-            Branch => "Switch branch",
+            Branch => "Local branches",
+            CreateBranch => "New local branch",
+            ConfirmBranch => "Switch branch",
             Logs => "Workspace logs",
-            Commit => "Commit Changes",
-            Discard => "Discard changes",
+            Commit => "Commit changes",
+            Discard => "Restore working copy",
             Sessions => "Agent sessions",
             SharePrompt => "Review request",
             AttachTab => "Attach an open tab",
             ModelId => "Choose a model",
             LiveSessions => "Live sessions",
             Agent(i) => AGENTS[i].0,
-            Member(i) => PEOPLE[i],
             Metrics => "System Monitor",
             NewFile => "New scratch tab",
-            Changes(i) => FILES[i],
             Missions => "Mission drafts",
         }
     }
@@ -63,13 +62,13 @@ impl Sheet {
             SaveAs | SaveAsAndClose => "save",
             Unsaved(_) => "warning",
             GoTo | SearchProject | Palette => "search",
-            Projects => "open",
+            Projects | ProjectPath => "open",
             NewMission | EditMission(_) | Missions => "circle",
             Notifications => "bell",
-            Share | Member(_) | LiveSessions => "team",
+            LiveSessions => "team",
             Profile => "profile",
             Pro => "forge",
-            Branch | Commit => "branch",
+            Branch | Commit | CreateBranch | ConfirmBranch => "branch",
             Logs => "log",
             Discard | DeleteMission(_) => "delete",
             Sessions => "bot",
@@ -79,12 +78,12 @@ impl Sheet {
             Agent(i) => ["agent0", "agent1", "agent2"][i],
             Metrics => "pulse",
             NewFile => "add-file",
-            Changes(_) => "doc",
         }
     }
     fn field(self) -> Option<&'static str> {
         match self {
             ModelId => Some("Search or enter a model ID"),
+            ProjectPath => Some("Enter or paste the full path to a folder"),
             Files => Some("Search by file name or path…"),
             Tabs => Some("Filter open tabs by name or path…"),
             Symbols => Some("Filter symbols and errors in this file…"),
@@ -96,6 +95,7 @@ impl Sheet {
             NewMission | EditMission(_) => Some("What should happen next?"),
             NewFile => Some("File name"),
             Commit => Some("Commit message"),
+            CreateBranch => Some("Branch name"),
             _ => None,
         }
     }
@@ -131,6 +131,7 @@ impl ForgeShell {
             }
             if let InputEvent::Change = event {
                 s.ui.draft = input.read(cx).text().to_string();
+                s.ui.project_path_error = None;
                 if s.ui.sheet == Some(Profile) {
                     cx.notify();
                     return;
@@ -154,7 +155,7 @@ impl ForgeShell {
         self.ui.field = Some(input);
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
         if let Some(input) = &self.ui.field {
             self.ui.draft = input.read(cx).text().to_string();
             self.ui.navigator.filter(&self.ui.draft);
@@ -174,8 +175,22 @@ impl ForgeShell {
         }
         match sheet {
             Run => self.project_command(draft, cx),
+            ProjectPath => {
+                let path = PathBuf::from(draft);
+                if !path.is_absolute() {
+                    self.ui.project_path_error =
+                        Some("Use an absolute path to the project folder.".into());
+                } else if !path.is_dir() {
+                    self.ui.project_path_error = Some(
+                        "This folder could not be opened. Check the path and access permissions."
+                            .into(),
+                    );
+                } else {
+                    self.load_workspace(path, cx);
+                }
+            }
             SaveAs => self.save_file(Some(draft.into()), cx),
-            SaveAsAndClose => self.save_and_close(Some(draft.into()), cx),
+            SaveAsAndClose => self.save_and_close_from_sheet(Some(draft.into()), cx),
             SearchProject if !self.ui.search.busy => self.search_project(cx),
             GoTo => {
                 let (line, col) = draft.split_once(':').unwrap_or((&draft, "1"));
@@ -196,240 +211,326 @@ impl ForgeShell {
                 self.workspace.add_scratch(draft.into());
                 self.run_command("env.editor", cx)
             }
-            Commit | Discard => {
-                if !self.ui.staged.contains(&true) {
-                    return;
-                }
-                for (change, staged) in self.ui.changes.iter_mut().zip(self.ui.staged) {
-                    *change &= !staged
-                }
-                self.ui.staged = [false; 3];
-                self.core.lock().push_notification(
-                    NotificationLevel::Info,
-                    if sheet == Commit {
-                        "Commit preview"
-                    } else {
-                        "Discard preview"
-                    },
-                    Some("Sample changes only. Your repository is untouched.".into()),
-                );
-                self.open(Some(Notifications));
-            }
+            Commit | CreateBranch => self.submit_git(sheet, draft, cx),
             _ => {}
         }
     }
+    // The active sheet owns its input. A keyboard command for the workspace
+    // must not discard a partially entered name, review or confirmation.
+    pub(super) fn priority_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if keyboard::native_modifier(key, cx.platform_info().os) {
+            return false;
+        }
+        let m = key.modifiers;
+        let ctrl = m.control || m.platform;
+        let k = key.key.as_str();
+        let plain = !ctrl && !m.alt;
+        let sheet = self.ui.sheet;
+        if plain && !m.shift && k == "f11" {
+            window.toggle_fullscreen();
+            return true;
+        }
+        if plain && !m.shift && k == "f1" && matches!(sheet, None | Some(Shortcuts)) {
+            self.open(sheet.is_none().then_some(Shortcuts));
+            return true;
+        }
+        if sheet == Some(Profile) {
+            return plain && self.profile_key(key, window, cx);
+        }
+        if sheet == Some(LiveSessions) {
+            return plain && self.session_key(key, window, cx);
+        }
+        if self.assistant_sheet_key(key, cx) || self.git_sheet_key(key, cx) {
+            return true;
+        }
+        let picker = sheet.is_some_and(Sheet::is_picker);
+        // These chords overlap native text actions on macOS. Resolve them
+        // before GPUI so switching modes keeps both focus and the query.
+        if ctrl && !m.alt && (sheet.is_none() || picker) {
+            match (k, m.shift) {
+                ("k", false) | ("p", true) if sheet == Some(Palette) => self.open(None),
+                ("k", false) | ("p", true) => self.switch_picker(Palette),
+                ("p", false) => self.switch_picker(Files),
+                ("e", true) => self.switch_picker(Tabs),
+                ("o", true) => self.switch_picker(Symbols),
+                ("f", true) => self.switch_picker(SearchProject),
+                ("o", false) => self.open(Some(Projects)),
+                (",", false) => self.run_command("env.settings", cx),
+                ("b", false) if sheet.is_none() => self.run_command("dock.toggle_left", cx),
+                ("`", false) if m.control && sheet.is_none() => {
+                    self.run_command("dock.toggle_bottom", cx)
+                }
+                ("f", false) if sheet.is_none() => return self.context_key(key, window, cx),
+                _ => return false,
+            }
+            return true;
+        }
+        let Some(sheet) = sheet else {
+            if plain && !m.shift && self.terminal_focused(window, cx) {
+                match k {
+                    "escape" => self.focus_editor(window, cx),
+                    "up" | "down" => self.recall_command(k == "down", window, cx),
+                    _ => return false,
+                }
+                return true;
+            }
+            return false;
+        };
+        if ctrl
+            && !m.alt
+            && !m.shift
+            && k == "s"
+            && let Unsaved(Some(index)) = sheet
+        {
+            self.unsaved_choice(Some(index), 1, cx);
+            return true;
+        }
+        if !plain {
+            return false;
+        }
+        if sheet == Shortcuts && (self.shortcuts_key(k) || self.scroll_shortcuts(k)) {
+            return true;
+        }
+        match k {
+            "escape" => self.open(None),
+            "tab" if picker => self.cycle_picker(sheet, m.shift),
+            "up" | "down" | "pageup" | "pagedown" if picker && !m.shift => self.move_picker(k, cx),
+            "enter" if picker || sheet.field().is_some() => self.submit(cx),
+            "up" | "down" if sheet == Run && !m.shift => {
+                self.recall_command(k == "down", window, cx)
+            }
+            _ if matches!(sheet, Projects | Unsaved(_) | Missions) => {
+                return self.choice_key(sheet, k, m.shift, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn context_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.ui.last_view {
+            Some(View::Extensions) => self.extensions_key(key, window, cx),
+            Some(View::Collaboration) => self.team_key(key),
+            _ => self.assistant_key(key, window, cx),
+        }
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if window.default_prevented() {
-            return;
-        }
-        if self.ui.sheet == Some(LiveSessions) {
-            if self.session_key(&event.keystroke, window, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-                cx.notify();
-            }
+        if window.default_prevented() || event.prefer_character_input || self.ui.sheet.is_some() {
             return;
         }
         let key = &event.keystroke;
-        let ctrl = key.modifiers.control || key.modifiers.platform;
-        if key.key == "f1" && matches!(self.ui.sheet, None | Some(Shortcuts)) {
-            self.open(self.ui.sheet.is_none().then_some(Shortcuts));
-            cx.stop_propagation();
-            cx.notify();
+        if keyboard::native_modifier(key, cx.platform_info().os) {
             return;
         }
-        if self.ui.sheet == Some(Shortcuts) && self.scroll_shortcuts(&key.key) {
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.assistant_sheet_key(key, cx) {
+        if self.context_key(key, window, cx) || self.input_key(key, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
             cx.notify();
-            return;
         }
-        if self.ui.sheet.is_none()
-            && self.ui.last_view == Some(View::Extensions)
-            && self.extensions_key(key, window, cx)
-        {
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.ui.sheet.is_none() && self.assistant_key(key, window, cx) {
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.ui.sheet.is_none()
-            && self.ui.last_view == Some(View::Collaboration)
-            && self.team_key(key)
-        {
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        let palette = self.ui.sheet.is_some_and(Sheet::is_picker);
-        // Workspace navigation remains available from the terminal and chat.
-        // When switching search modes, keep the text already entered.
-        if ctrl && !key.modifiers.alt && (self.ui.sheet.is_none() || palette) {
-            let mode = match (key.key.as_str(), key.modifiers.shift) {
-                ("p", false) => Some(Files),
-                ("e", true) => Some(Tabs),
-                ("o", true) => Some(Symbols),
-                ("f", true) => Some(SearchProject),
-                ("k", false) | ("p", true) if palette && self.ui.sheet != Some(Palette) => {
-                    Some(Palette)
-                }
-                _ => None,
-            };
-            if let Some(mode) = mode {
-                self.switch_picker(mode);
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-        }
-        // Keep workspace shortcuts available even in a chat or terminal.
-        if ctrl && !key.modifiers.alt && !key.modifiers.shift && key.key == "o" {
-            self.open(Some(Projects));
-        } else if ctrl && !key.modifiers.alt && key.key == "," {
-            self.run_command("env.settings", cx);
-        } else if key.key == "f11" {
-            window.toggle_fullscreen();
-        } else {
-            return self.input_key(key, palette, window, cx);
-        }
-        cx.stop_propagation();
-        cx.notify();
     }
 
-    pub(super) fn input_key(
+    fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.focus_request = Some(FocusTarget::Editor);
+        self.focus_handle.focus(window, cx);
+        self.ui.last_editor = None;
+    }
+
+    fn input_key(
         &mut self,
         key: &gpui::Keystroke,
-        palette: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let ctrl = key.modifiers.control || key.modifiers.platform;
-        let field = self.ui.sheet.and_then(Sheet::field).is_some();
-        if self.ui.sheet.is_none() && self.chat_search_focused(window, cx) {
-            return;
+    ) -> bool {
+        if self.chat_search_focused(window, cx) || self.terminal_focused(window, cx) {
+            return false;
         }
-        if self.ui.sheet.is_none()
-            && self
-                .ui
-                .composer
-                .as_ref()
-                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        if self
+            .ui
+            .composer
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
         {
             if key.key == "escape" {
-                self.ui.focus_request = Some(FocusTarget::Editor);
-                self.focus_handle.focus(window, cx);
-                self.ui.last_editor = None;
-                cx.stop_propagation();
-                cx.notify();
+                self.focus_editor(window, cx);
+                return true;
             }
-            return;
+            return false;
         }
-        if self.ui.sheet.is_none()
-            && let Some(input) = &self.project.input
-            && input.read(cx).focus_handle(cx).is_focused(window)
-        {
-            if key.key == "up" {
-                let cmd = self.project.last_command.clone();
-                input.update(cx, |v, cx| {
-                    let end = v.text().len();
-                    v.set_selected_range(0..end, cx);
-                    v.insert(cmd, window, cx);
-                });
-                cx.stop_propagation();
-            } else if key.key == "escape" {
-                self.focus_handle.focus(window, cx);
-                self.ui.last_editor = None;
-                cx.notify();
-                cx.stop_propagation();
-            }
-            return;
+        if self.ui.browser.is_some() && self.browser_key(key, cx) {
+            return true;
         }
-        if self.ui.sheet.is_none() && self.ui.browser.is_some() && self.browser_key(key, cx) {
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        let editing = self.core.lock().layout().active_environment == View::Editor
+        let m = key.modifiers;
+        let ctrl = (m.control || m.platform) && !m.alt;
+        let editing = self.ui.last_view == Some(View::Editor)
             && self.ui.browser.is_none()
-            && !self.ui.preview_expanded
-            && !field
-            && self.ui.sheet.is_none();
+            && !self.ui.preview_expanded;
         let viewing_image = editing
             && self
                 .workspace
                 .current()
                 .and_then(editor::Tab::image)
                 .is_some();
+        let adjust = editing || self.ui.last_view == Some(View::Settings);
         match key.key.as_str() {
-            "0" if ctrl && viewing_image => self.workspace.zoom_image(images::Zoom::Fit),
+            "0" if ctrl && !m.shift && viewing_image => {
+                self.workspace.zoom_image(images::Zoom::Fit)
+            }
             "+" | "=" if ctrl && viewing_image => self.workspace.zoom_image(images::Zoom::By(1.25)),
-            "-" if ctrl && viewing_image => self.workspace.zoom_image(images::Zoom::By(0.8)),
-            "d" if ctrl && editing && key.modifiers.shift => {
-                self.edit_action("duplicate", window, cx)
+            "-" if ctrl && !m.shift && viewing_image => {
+                self.workspace.zoom_image(images::Zoom::By(0.8))
             }
-            "space" | "/" | "d" if ctrl && editing => {
-                self.edit_action(key.key.as_str(), window, cx)
-            }
-            "[" if ctrl && key.modifiers.shift && editing => self.edit_action("fold", window, cx),
-            "]" if ctrl && key.modifiers.shift && editing => self.edit_action("unfold", window, cx),
-            "r" if ctrl && editing && !key.modifiers.shift => self.reload_file(window, cx),
-            "s" if ctrl && editing && key.modifiers.shift && !viewing_image => {
-                self.open(Some(SaveAs));
-                if let Some(tab) = self.workspace.current().filter(|t| t.scratch) {
-                    self.ui.draft = tab.name();
-                }
-            }
-            "s" if ctrl && editing => self.save_file(None, cx),
-            "g" if ctrl && editing && !viewing_image && !key.modifiers.shift => {
-                self.open(Some(GoTo))
-            }
-            "f" if key.modifiers.alt && key.modifiers.shift && editing => {
-                self.format_document(window, cx)
-            }
-            "z" if key.modifiers.alt && editing => self.toggle_wrap(),
-            "=" | "+" if ctrl && editing => self.adjust_font(1.),
-            "-" if ctrl && editing => self.adjust_font(-1.),
-            "0" if ctrl && editing => self.adjust_font(0.),
-            "tab" if ctrl && editing && !self.workspace.tabs.is_empty() => {
-                let n = self.workspace.tabs.len();
-                self.workspace.select_tab(
-                    (self.workspace.current_index() + if key.modifiers.shift { n - 1 } else { 1 })
-                        % n,
-                );
-            }
-            "escape" if field || self.ui.sheet.is_some() => self.open(None),
+            "=" | "+" if ctrl && adjust => self.adjust_font(1.),
+            "-" if ctrl && !m.shift && adjust => self.adjust_font(-1.),
+            "0" if ctrl && !m.shift && adjust => self.adjust_font(0.),
             "escape" if self.ui.preview_expanded => self.ui.preview_expanded = false,
             "escape" if self.ui.browser.is_some() => self.ui.browser = None,
-            "left" | "right" if key.modifiers.alt && editing => {
+            "left" | "right"
+                if m.alt
+                    && !m.shift
+                    && editing
+                    && (cx.platform_info().os != gpui::OperatingSystem::Mac || m.control) =>
+            {
                 self.workspace.navigate(key.key == "left")
             }
-            "enter" if palette || field => self.submit(cx),
-            "up" if self.ui.sheet == Some(Run) => {
-                self.ui.draft.clone_from(&self.project.last_command);
-                self.ui.field = None;
-            }
-            "up" | "down" | "pageup" | "pagedown" if palette => self.navigate_picker(&key.key),
-            "n" if ctrl => self.open(Some(NewFile)),
-            "w" if ctrl && editing => self.close_tab(self.workspace.current_index()),
-            _ => return,
+            "n" if ctrl && !m.shift => self.open(Some(NewFile)),
+            // Images and empty/unavailable tabs have no text control.
+            "w" if ctrl && !m.shift && editing => self.close_tab(self.workspace.current_index()),
+            "r" if ctrl && !m.shift && editing => self.reload_file(window, cx),
+            "tab" if ctrl && editing => self.editor_command(
+                if m.shift {
+                    "editor.previous"
+                } else {
+                    "editor.next"
+                },
+                window,
+                cx,
+            ),
+            _ => return false,
         }
-        cx.stop_propagation();
-        cx.notify()
+        true
     }
+
+    fn choice_key(
+        &mut self,
+        sheet: Sheet,
+        key: &str,
+        reverse: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let count = match sheet {
+            Projects => 5 + self.core.lock().recent_workspaces().len(),
+            Unsaved(index) => 2 + usize::from(index.is_some()),
+            Missions => self.ui.missions.items().len() + 1,
+            _ => return false,
+        };
+        let current = self.ui.selected.min(count - 1);
+        self.ui.selected = match key {
+            "up" => (current + count - 1) % count,
+            "down" => (current + 1) % count,
+            "tab" => (current + if reverse { count - 1 } else { 1 }) % count,
+            "home" => 0,
+            "end" => count - 1,
+            "enter" | "space" => {
+                match sheet {
+                    Projects => self.project_choice(current, cx),
+                    Unsaved(index) => self.unsaved_choice(index, current, cx),
+                    Missions => match self.ui.missions.items().get(current) {
+                        Some(draft) => self.edit_mission(draft.id),
+                        None => self.open(Some(NewMission)),
+                    },
+                    _ => unreachable!(),
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        // Notes in the scroll container are not selectable rows.
+        let notes = match sheet {
+            Projects => usize::from(self.ui.selected >= 5),
+            Missions => 1 + usize::from(self.ui.missions.error.is_some()),
+            _ => 1,
+        };
+        self.ui
+            .shortcut_scroll
+            .scroll_to_item(self.ui.selected + notes);
+        true
+    }
+
+    fn project_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        match index {
+            0 => self.pick(cx),
+            1 => self.run_command("workspace.open_current", cx),
+            2 => self.open_sierra(cx),
+            4 => self.open(Some(ProjectPath)),
+            3 => {
+                if self.block_switch() {
+                    return;
+                }
+                self.workspace.save(&self.core);
+                self.workspace = Workspace::new(None, None);
+                self.run_command("env.mission_control", cx);
+            }
+            _ => {
+                let path = self
+                    .core
+                    .lock()
+                    .recent_workspaces()
+                    .get(index - 5)
+                    .map(|w| w.root_path.clone());
+                if let Some(path) = path {
+                    self.load_workspace(path, cx);
+                }
+            }
+        }
+    }
+
+    fn unsaved_choice(&mut self, index: Option<usize>, choice: usize, cx: &mut Context<Self>) {
+        match (choice, index) {
+            (0, _) => {
+                if let Some(i) = index {
+                    self.workspace.select_tab(i);
+                }
+                self.run_command("env.editor", cx);
+            }
+            (1, Some(i)) => {
+                self.workspace.select_tab(i);
+                self.save_and_close_from_sheet(None, cx);
+            }
+            (2, Some(i)) => {
+                self.workspace.close(i);
+                self.open(None);
+                self.ui.focus_request = Some(FocusTarget::Editor);
+            }
+            (1, None) => cx.quit(),
+            _ => {}
+        }
+    }
+
+    fn save_and_close_from_sheet(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.save_and_close(path, cx);
+        if self.ui.sheet.is_none() {
+            // The sheet's original focus belongs to the tab we just closed.
+            // Without another tab, focus the shell so Ctrl P still works.
+            self.ui.focus_request = Some(FocusTarget::Editor);
+        }
+    }
+
     fn open_sierra(&mut self, cx: &mut Context<Self>) {
         if self.block_switch() {
             return;
@@ -487,12 +588,10 @@ impl ForgeShell {
                 }
                 Ok(Ok(None)) => {}
                 _ => {
-                    s.core.lock().push_notification(
-                        NotificationLevel::Error,
-                        "Folder picker unavailable",
-                        Some("Open the current folder from the command palette.".into()),
+                    s.open(Some(ProjectPath));
+                    s.ui.project_path_error = Some(
+                        "The system folder picker is unavailable. Enter a path instead.".into(),
                     );
-                    s.open(Some(Notifications));
                     cx.notify()
                 }
             });
@@ -503,7 +602,7 @@ impl ForgeShell {
         let popover = sheet == Notifications;
         let tint = match sheet {
             Discard => u.status_error,
-            Share | Projects | Agent(1) => u.accent_secondary,
+            Projects | Agent(1) => u.accent_secondary,
             Agent(0) | Commit | Metrics => u.status_success,
             Agent(2) | Sessions => u.violet(),
             _ => u.accent_primary,
@@ -516,6 +615,7 @@ impl ForgeShell {
             .relative()
             .w(u.p(match sheet {
                 Diff => (u.width - 90.).min(870.),
+                GitStatus => (u.width - 80.).min(620.),
                 Shortcuts => 560.,
                 LiveSessions | SharePrompt | Sessions | ModelId | AttachTab => {
                     (u.width - 32.).min(582.)
@@ -559,6 +659,9 @@ impl ForgeShell {
             let panel = panel.child(self.picker(u, sheet, cx));
             return self.present_sheet(u, sheet, panel, cx);
         }
+        let welcome = sheet == Projects
+            && self.workspace.root.is_none()
+            && self.core.lock().active_workspace().is_none();
         panel = panel.child(
             row()
                 .flex_none()
@@ -566,10 +669,28 @@ impl ForgeShell {
                 .pt(u.p(17.))
                 .pb(u.p(4.))
                 .gap(u.p(11.))
-                .child(u.tile(sheet.glyph(), 38., tint))
+                .when(welcome, |r| {
+                    r.child(
+                        img(if u.light() {
+                            "forge.png"
+                        } else {
+                            "forge-dark.png"
+                        })
+                        .size(u.p(44.)),
+                    )
+                })
+                .when(!welcome, |r| r.child(u.tile(sheet.glyph(), 38., tint)))
                 .child(
-                    u.label(sheet.title(), 17., u.text_primary)
-                        .font_weight(FontWeight::SEMIBOLD),
+                    u.label(
+                        if welcome {
+                            "Welcome to FORGE"
+                        } else {
+                            sheet.title()
+                        },
+                        17.,
+                        u.text_primary,
+                    )
+                    .font_weight(FontWeight::SEMIBOLD),
                 )
                 .when(popover && count > 0, |r| {
                     r.child(
@@ -652,7 +773,9 @@ impl ForgeShell {
                 .border_1()
                 .border_color(u.text_primary.opacity(0.055))
                 .px(u.p(13.))
-                .bg(u.bg_elevated)
+                .when(!matches!(sheet, Projects | Unsaved(_)), |d| {
+                    d.bg(u.bg_elevated)
+                })
                 .gap(u.p(12.))
                 .child(u.mark(icon, 19., u.accent_primary))
                 .child(u.text(text.to_owned()).font_weight(FontWeight::MEDIUM))
@@ -696,27 +819,21 @@ impl ForgeShell {
                     .map(|(_, t)| t.name())
                     .collect::<Vec<_>>()
                     .join(", ");
+                let choice = |id, n, cx: &mut Context<Self>| {
+                    let active = self.ui.selected == n;
+                    u.choice(id, active.then(|| u.select()), cx, move |s, cx| {
+                        s.unsaved_choice(index, n, cx)
+                    })
+                    .aria_selected(active)
+                    .when(!active, |d| d.bg(u.bg_elevated))
+                };
                 body = body
+                    .track_scroll(&self.ui.shortcut_scroll)
                     .child(note(&format!("Changes to {names} have not been saved.")))
-                    .child(
-                        item(
-                            u.hit("keep", cx, move |s, cx| {
-                                if let Some(i) = index {
-                                    s.workspace.select_tab(i)
-                                }
-                                s.run_command("env.editor", cx)
-                            }),
-                            "editor",
-                            "Keep editing",
-                        )
-                        .bg(u.select()),
-                    )
+                    .child(item(choice("keep", 0, cx), "editor", "Keep editing"))
                     .when_some(index, |d, i| {
                         d.child(item(
-                            u.hit("save-before-close", cx, move |s, cx| {
-                                s.workspace.select_tab(i);
-                                s.save_and_close(None, cx);
-                            }),
+                            choice("save-before-close", 1, cx),
                             "save",
                             if self.workspace.tabs.get(i).is_some_and(|t| t.scratch) {
                                 "Save as and close…"
@@ -726,14 +843,7 @@ impl ForgeShell {
                         ))
                     })
                     .child(item(
-                        u.hit("lose", cx, move |s, cx| {
-                            if let Some(i) = index {
-                                s.workspace.close(i);
-                                s.open(None)
-                            } else {
-                                cx.quit()
-                            }
-                        }),
+                        choice("lose", 1 + usize::from(index.is_some()), cx),
                         "delete",
                         if index.is_some() {
                             "Discard changes and close"
@@ -744,7 +854,7 @@ impl ForgeShell {
             }
             Run => {
                 let detail = format!(
-                    "Runs once with {} in {}. Only run commands you trust. No interactive input. Press ↑ to recall your last command.",
+                    "Runs once with {} in {}. Only run commands you trust. No interactive input. Press ↑ or ↓ to browse command history.",
                     project_tools::SHELL_NAME,
                     self.workspace.name()
                 );
@@ -830,44 +940,66 @@ impl ForgeShell {
                         "Cancel",
                     ));
             }
-            Projects => {
+            ProjectPath => {
+                if let Some(error) = &self.ui.project_path_error {
+                    body = body.child(note(error).text_color(u.status_error));
+                }
                 body = body
                     .child(
                         item(
-                            u.hit("pick", cx, |s, cx| s.pick(cx)),
-                            "open",
-                            "Choose a folder…",
+                            u.hit("path-open", cx, Self::submit),
+                            "folder",
+                            "Open project",
                         )
-                        .bg(u.select()),
+                        .child(space())
+                        .child(u.sub("Enter")),
                     )
                     .child(item(
-                        u.hit("cwd", cx, |s, cx| {
-                            s.run_command("workspace.open_current", cx)
-                        }),
+                        u.hit("path-back", cx, |s, _| s.open(Some(Projects))),
+                        "open",
+                        "All projects",
+                    ));
+            }
+            Projects => {
+                let choice = |id: String, n, cx: &mut Context<Self>| {
+                    let active = self.ui.selected == n;
+                    u.choice(id, active.then(|| u.select()), cx, move |s, cx| {
+                        s.project_choice(n, cx)
+                    })
+                    .aria_selected(active)
+                    .when(!active, |d| d.bg(u.bg_elevated))
+                };
+                body = body
+                    .track_scroll(&self.ui.shortcut_scroll)
+                    .child(item(
+                        choice("pick".into(), 0, cx),
+                        "open",
+                        "Choose a folder…",
+                    ))
+                    .child(item(
+                        choice("cwd".into(), 1, cx),
                         "folder",
                         "Open current folder",
                     ))
                     .child(
-                        u.hit("sierra", cx, Self::open_sierra)
+                        choice("sierra".into(), 2, cx)
                             .flex_none()
                             .px(u.p(12.))
                             .gap(u.p(12.))
                             .h(u.p(45.))
-                            .bg(u.bg_canvas)
+                            .when(self.ui.selected != 2, |d| d.bg(u.bg_canvas))
                             .child(img("sierra.svg").size(u.p(23.)))
                             .child(u.text("Open Sierra example")),
                     )
                     .child(item(
-                        u.hit("sample", cx, |s, cx| {
-                            if s.block_switch() {
-                                return;
-                            }
-                            s.workspace.save(&s.core);
-                            s.workspace = Workspace::new(None, None);
-                            s.run_command("env.mission_control", cx)
-                        }),
+                        choice("sample".into(), 3, cx),
                         "project",
-                        "Explore the sample project",
+                        "Try Compass in memory",
+                    ))
+                    .child(item(
+                        choice("path".into(), 4, cx),
+                        "folder",
+                        "Open folder by path…",
                     ));
                 let recent = self.core.lock().recent_workspaces().to_vec();
                 if !recent.is_empty() {
@@ -875,33 +1007,59 @@ impl ForgeShell {
                 }
                 for (i, w) in recent.into_iter().enumerate() {
                     body = body.child(
-                        item(
-                            u.hit(format!("recent-{i}"), cx, move |s, cx| {
-                                s.load_workspace(w.root_path.clone(), cx)
-                            }),
-                            "history",
-                            &w.name,
-                        )
-                        .child(space())
-                        .child(u.icon("right", 14.)),
+                        choice(format!("recent-{i}"), i + 5, cx)
+                            .tooltip(u.hint(w.root_path.display().to_string()))
+                            .h(u.p(54.))
+                            .flex_none()
+                            .px(u.p(13.))
+                            .gap(u.p(12.))
+                            .child(u.mark("history", 19., u.accent_primary))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(u.p(3.))
+                                    .child(
+                                        u.text(w.name)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_ellipsis_middle(),
+                                    )
+                                    .child(
+                                        u.sub(w.root_path.display().to_string())
+                                            .text_ellipsis_start(),
+                                    ),
+                            )
+                            .child(u.icon("right", 14.)),
                     );
                 }
             }
             Missions => {
                 let drafts = self.ui.missions.items();
-                body = body.child(note(if drafts.is_empty() {
-                    "No drafts in this project. Create one to outline your next task."
-                } else {
-                    "Select a draft to edit it. These drafts stay on this device."
-                }));
-                for mission in drafts {
-                    body = body.child(self.draft_row(u, mission, cx));
+                body =
+                    body.track_scroll(&self.ui.shortcut_scroll)
+                        .child(note(if drafts.is_empty() {
+                            "No drafts in this project. Create one to outline your next task."
+                        } else {
+                            "Select a draft to edit it. These drafts stay on this device."
+                        }));
+                for (i, mission) in drafts.iter().enumerate() {
+                    let active = i == self.ui.selected;
+                    body = body.child(
+                        self.draft_row(u, mission, cx)
+                            .aria_selected(active)
+                            .when(active, |d| d.bg(u.select())),
+                    );
                 }
-                body = body.child(item(
-                    u.hit("mission", cx, |s, _| s.open(Some(NewMission))),
-                    "plus",
-                    "New mission",
-                ));
+                let active = self.ui.selected == drafts.len();
+                body = body.child(
+                    item(
+                        u.hit("mission", cx, |s, _| s.open(Some(NewMission))),
+                        "plus",
+                        "New mission",
+                    )
+                    .aria_selected(active)
+                    .when(active, |d| d.bg(u.select())),
+                );
             }
             Notifications | Logs => {
                 let core = self.core.lock();
@@ -986,42 +1144,6 @@ impl ForgeShell {
             Sessions | SharePrompt | ModelId | AttachTab => {
                 unreachable!("dedicated assistant panel")
             }
-            Share => {
-                body = body
-                    .child(note(
-                        "Session preview only. No files or links will be shared.",
-                    ))
-                    .child(item(
-                        u.hit("role", cx, |s, _| s.ui.read_only = !s.ui.read_only),
-                        "config",
-                        if self.ui.read_only {
-                            "Guest access   ·   View only"
-                        } else {
-                            "Guest access   ·   Can edit"
-                        },
-                    ))
-                    .child(item(
-                        u.hit("team", cx, |s, cx| s.run_command("env.collaboration", cx)),
-                        "team",
-                        "View session members",
-                    ));
-            }
-            Member(i) => {
-                body = body
-                    .child(
-                        row()
-                            .gap(u.p(14.))
-                            .child(u.avatar(if i == 4 { 6 } else { i }, 48.))
-                            .child(u.text(if i == 4 { "Away" } else { "Online" })),
-                    )
-                    .child(item(
-                        u.hit("members", cx, |s, cx| {
-                            s.run_command("env.collaboration", cx)
-                        }),
-                        "team",
-                        "View session",
-                    ));
-            }
             Profile | LiveSessions => unreachable!("profile has its own panel"),
             Pro => {
                 body = body.child(
@@ -1059,81 +1181,27 @@ impl ForgeShell {
                     )));
                 }
                 body = body
-                    .child(note("The dashboard graphs use sample data."))
+                    .child(note(&format!(
+                        "{} open tabs  ·  {} modified  ·  {} project changes",
+                        self.workspace.tabs.len(),
+                        self.workspace.tabs.iter().filter(|t| t.dirty).count(),
+                        self.project.rows.len(),
+                    )))
+                    .child(item(
+                        u.hit("health-check", cx, |s, cx| {
+                            s.run_command("diagnostics.ping_task", cx)
+                        }),
+                        "pulse",
+                        "Run health check",
+                    ))
                     .child(item(
                         u.hit("logs", cx, |s, _| s.open(Some(Logs))),
                         "log",
                         "View logs",
                     ));
             }
-            Commit | Discard => {
-                body = body.child(note(
-                    "These sample changes won’t modify your files or Git history.",
-                ));
-                for (i, file) in FILES.iter().enumerate() {
-                    if self.ui.staged[i] {
-                        body = body.child(
-                            row()
-                                .gap(u.p(9.))
-                                .child(u.icon("file", 16.))
-                                .child(u.sub(*file)),
-                        )
-                    }
-                }
-                if self.ui.staged.contains(&true) {
-                    body = body.child(
-                        item(
-                            u.hit("confirm", cx, |s, cx| s.submit(cx)),
-                            sheet.glyph(),
-                            if sheet == Commit {
-                                "Preview commit"
-                            } else {
-                                "Discard sample changes"
-                            },
-                        )
-                        .bg(tint.opacity(0.12)),
-                    );
-                } else {
-                    body = body.child(note("Select changes in the Git panel first."))
-                }
-            }
-            Changes(i) => {
-                let removed = [
-                    "− window.use_defaults();",
-                    "− app.run_default();",
-                    "− version = 0.0.1",
-                ][i];
-                let added = [
-                    "+ window.set_theme(Theme::System);",
-                    "+ app.run()",
-                    "+ version = 0.1.0",
-                ][i];
-                body = body.child(note("Sample diff")).child(
-                    u.card()
-                        .p(u.p(12.))
-                        .gap(u.p(6.))
-                        .font_family("JetBrains Mono")
-                        .child(u.label(removed, 14., u.status_error))
-                        .child(u.label(added, 14., u.status_success)),
-                );
-            }
-            Branch => {
-                body = body.child(note("Preview branch selection"));
-                for (i, name) in BRANCHES.into_iter().enumerate() {
-                    body = body.child(
-                        item(
-                            u.hit(name, cx, move |s, _| {
-                                s.ui.branch = i;
-                                s.open(None)
-                            }),
-                            "branch",
-                            name,
-                        )
-                        .when(self.ui.branch == i, |r| {
-                            r.bg(u.select()).child(space()).child(u.icon("check", 16.))
-                        }),
-                    );
-                }
+            Commit | Discard | Branch | CreateBranch | ConfirmBranch => {
+                body = body.child(self.git_review(u, sheet, cx));
             }
         }
         self.present_sheet(u, sheet, panel.child(body), cx)

@@ -11,7 +11,7 @@ pub struct CommandDescriptor {
     pub shortcut: Option<String>,
 }
 
-/// Registry of commands with fuzzy/substring filtering for the Command Palette.
+/// Registry of commands with token filtering for the Command Palette.
 #[derive(Debug, Clone, Default)]
 pub struct CommandRegistry {
     commands: Vec<CommandDescriptor>,
@@ -35,7 +35,7 @@ impl CommandRegistry {
                 "env.mission_control",
                 "Switch to Mission Control",
                 "Workspace",
-                "View active missions, workspace health, and approvals",
+                "View project drafts and workspace health",
             ),
             (
                 "env.editor",
@@ -59,7 +59,7 @@ impl CommandRegistry {
                 "env.model_cockpit",
                 "Switch to Model Cockpit",
                 "Workspace",
-                "Configure LLM providers, credentials, routing, and usage",
+                "Choose the model provider and available models",
             ),
             (
                 "env.extensions",
@@ -71,7 +71,7 @@ impl CommandRegistry {
                 "env.settings",
                 "Open Settings",
                 "Workspace",
-                "Configure appearance, workspace, and keyboard behavior",
+                "Configure appearance, workspace and keyboard preferences",
             ),
             (
                 "theme.toggle",
@@ -87,27 +87,27 @@ impl CommandRegistry {
             ),
             (
                 "dock.toggle_left",
-                "Toggle Left Dock",
+                "Toggle Sidebar",
                 "Layout",
-                "Show or hide the left workspace sidebar",
+                "Show or hide the left dock and project explorer",
             ),
             (
                 "dock.toggle_right",
-                "Toggle Right Dock",
+                "Toggle Inspector",
                 "Layout",
-                "Show or hide the right inspector dock",
+                "Show or hide the right dock with preview and assistant tools",
             ),
             (
                 "dock.toggle_bottom",
-                "Toggle Bottom Dock",
+                "Toggle Terminal",
                 "Layout",
-                "Show or hide the bottom diagnostics/output dock",
+                "Show or hide the bottom dock with terminal, problems and changes",
             ),
             (
                 "layout.toggle_split",
-                "Toggle Split Panel",
+                "Toggle Split Editor",
                 "Layout",
-                "Split or unsplit the primary workspace canvas",
+                "Split or unsplit the editor panel",
             ),
             (
                 "layout.preset.editor",
@@ -143,13 +143,13 @@ impl CommandRegistry {
                 "workspace.open_current",
                 "Open Current Working Directory as Workspace",
                 "Project",
-                "Load the current shell directory into FORGE and save to recent projects",
+                "Open the current folder in FORGE and save it to recent projects",
             ),
             (
                 "diagnostics.ping_task",
                 "Run Background Health Check",
                 "Diagnostics",
-                "Verify Tokio async bridge and background task tracking",
+                "Check the background runtime and view the result in logs",
             ),
         ];
 
@@ -171,7 +171,7 @@ impl CommandRegistry {
         &self.commands
     }
 
-    /// Filter commands by case-insensitive subsequence / token match.
+    /// Match all case-insensitive tokens in any order.
     pub fn filter(&self, query: &str) -> Vec<&CommandDescriptor> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -224,6 +224,25 @@ mod tests {
         let hits = reg.filter("mission");
         assert!(hits.iter().any(|c| c.id == "env.mission_control"));
         assert!(hits.iter().any(|c| c.id == "layout.preset.mission"));
+    }
+
+    #[test]
+    fn command_search_accepts_sidebar_and_legacy_dock_names() {
+        let reg = CommandRegistry::with_builtin_commands(&[]);
+        for (id, query) in [
+            ("dock.toggle_left", "toggle sidebar"),
+            ("dock.toggle_left", "toggle left dock"),
+            ("dock.toggle_right", "inspector"),
+            ("dock.toggle_right", "right dock"),
+            ("dock.toggle_bottom", "terminal toggle"),
+            ("dock.toggle_bottom", "toggle bottom dock"),
+            ("layout.toggle_split", "split editor"),
+            ("layout.toggle_split", "toggle split panel"),
+            ("env.settings", "preferences"),
+            ("workspace.open_current", "open current folder"),
+        ] {
+            assert!(reg.filter(query).iter().any(|c| c.id == id), "{query}");
+        }
     }
 
     #[test]

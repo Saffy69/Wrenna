@@ -330,7 +330,7 @@ impl Team {
         if self.location.session.is_some() {
             self.session.name.clone()
         } else if self.sample {
-            "Safal".into()
+            "You".into()
         } else {
             std::env::var("USER")
                 .ok()

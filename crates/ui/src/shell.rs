@@ -133,14 +133,16 @@ enum Sheet {
     GitStatus,
     Diff,
     Projects,
+    ProjectPath,
     NewMission,
     EditMission(i64),
     DeleteMission(i64),
     Notifications,
-    Share,
     Profile,
     Pro,
     Branch,
+    CreateBranch,
+    ConfirmBranch,
     Logs,
     Commit,
     Discard,
@@ -150,10 +152,8 @@ enum Sheet {
     SharePrompt,
     LiveSessions,
     Agent(usize),
-    Member(usize),
     Metrics,
     NewFile,
-    Changes(usize),
     Missions,
     SaveAs,
     SaveAsAndClose,
@@ -185,6 +185,7 @@ enum FocusTarget {
 #[derive(Default)]
 struct Session {
     sheet: Option<Sheet>,
+    project_path_error: Option<String>,
     sheet_origin: Option<(View, gpui::WeakFocusHandle)>,
     draft: String,
     field: Option<gpui::Entity<gpui_component::input::InputState>>,
@@ -196,7 +197,6 @@ struct Session {
     missions: missions::Drafts,
     mission_scroll: gpui::ScrollHandle,
     assistant: usize,
-    console: usize,
     show_assistant: bool,
     prefer_right: bool,
     docks: Docks,
@@ -215,17 +215,11 @@ struct Session {
     focus_request: Option<FocusTarget>,
     composer_focused: bool,
     compact_prompt: bool,
-    cleared: bool,
-    terminals: usize,
-    staged: [bool; 3],
-    changes: [bool; 3],
     extensions: extensions::Extensions,
     preferences_scroll: gpui::ScrollHandle,
     permissions: [bool; 2],
     models: assistant::Models,
     offline: bool,
-    read_only: bool,
-    branch: usize,
     wrap: bool,
     formatting: bool,
     jump: Option<(u32, u32)>,
@@ -276,25 +270,37 @@ actions!(
 );
 
 pub fn bind_default_keys(cx: &mut App) {
+    // Keep Control shortcuts on every platform and mirror the workspace
+    // bindings on Command on macOS, including when a text control is active.
+    macro_rules! workbench {
+        ($($chord:literal => $action:ident),* $(,)?) => {
+            cx.bind_keys([$(KeyBinding::new(concat!("ctrl-", $chord), $action, None)),*]);
+            if cx.platform_info().os == gpui::OperatingSystem::Mac {
+                cx.bind_keys([$(KeyBinding::new(concat!("cmd-", $chord), $action, None)),*]);
+            }
+        };
+    }
+    workbench!(
+        "k" => ToggleCommandPalette,
+        "shift-p" => ToggleCommandPalette,
+        "1" => SwitchMissionControl,
+        "2" => SwitchEditor,
+        "3" => SwitchAi,
+        "4" => SwitchCollaboration,
+        "5" => SwitchModelCockpit,
+        "6" => SwitchExtensions,
+        "shift-t" => ToggleTheme,
+        "shift-g" => ToggleGlassMode,
+        "b" => ToggleLeftDock,
+        "shift-b" => ToggleRightDock,
+        "j" => ToggleBottomDock,
+        "\\" => ToggleSplitPanel,
+    );
     cx.bind_keys([
-        KeyBinding::new("ctrl-k", ToggleCommandPalette, None),
-        KeyBinding::new("ctrl-shift-p", ToggleCommandPalette, None),
-        KeyBinding::new("ctrl-1", SwitchMissionControl, None),
-        KeyBinding::new("ctrl-2", SwitchEditor, None),
-        KeyBinding::new("ctrl-3", SwitchAi, None),
-        KeyBinding::new("ctrl-4", SwitchCollaboration, None),
-        KeyBinding::new("ctrl-5", SwitchModelCockpit, None),
-        KeyBinding::new("ctrl-6", SwitchExtensions, None),
         KeyBinding::new("tab", NextSessionControl, Some("LiveSessions")),
         KeyBinding::new("shift-tab", PreviousSessionControl, Some("LiveSessions")),
         KeyBinding::new("tab", NextExtensionControl, Some("Extensions")),
         KeyBinding::new("shift-tab", PreviousExtensionControl, Some("Extensions")),
-        KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
-        KeyBinding::new("ctrl-shift-g", ToggleGlassMode, None),
-        KeyBinding::new("ctrl-b", ToggleLeftDock, None),
-        KeyBinding::new("ctrl-shift-b", ToggleRightDock, None),
-        KeyBinding::new("ctrl-j", ToggleBottomDock, None),
-        KeyBinding::new("ctrl-\\", ToggleSplitPanel, None),
         KeyBinding::new("down", NextPaletteItem, Some("CommandPalette")),
         KeyBinding::new("up", PrevPaletteItem, Some("CommandPalette")),
         KeyBinding::new("enter", RunSelectedPaletteItem, Some("CommandPalette")),
@@ -389,9 +395,6 @@ impl ForgeShell {
                     prefs,
                     ..Default::default()
                 },
-                staged: [true; 3],
-                changes: [true; 3],
-                terminals: 1,
                 permissions: [true, false],
                 ..Default::default()
             },
@@ -404,6 +407,9 @@ impl ForgeShell {
             first_frame_logged: false,
             _keyboard_listener: keyboard_listener,
         };
+        if shell.workspace.root.is_none() {
+            shell.open(Some(Sheet::Projects));
+        }
         shell.load_extensions(cx);
         shell
     }
@@ -584,6 +590,7 @@ impl ForgeShell {
             Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId)
         ) && sheet.is_none();
         self.ui.missions.error = None;
+        self.ui.project_path_error = None;
         if sheet == Some(Sheet::Missions) {
             self.reload_missions();
         }
@@ -897,6 +904,7 @@ impl Render for ForgeShell {
         }
         self.prepare_composer(l.active_environment, &u, window, cx);
         self.prepare_editors(l.active_environment, &u, window, cx);
+        self.dispatch_pending_editor_command(window, cx);
         self.ui.focus_request = None;
         self.prepare_extensions(l.active_environment, &u, window, cx);
         self.prepare_field(window, cx);
@@ -939,9 +947,42 @@ impl Render for ForgeShell {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)));
-        macro_rules! bind { ($($event:ty => $id:literal),*)=>{$(root=root.on_action(cx.listener(|s,_:&$event,_,cx|s.run_command($id,cx)));)*};}
-        bind!(ToggleCommandPalette=>"palette.toggle", SwitchMissionControl=>"env.mission_control",SwitchEditor=>"env.editor",SwitchAi=>"env.ai",SwitchCollaboration=>"env.collaboration",SwitchModelCockpit=>"env.model_cockpit",ToggleTheme=>"theme.toggle",ToggleGlassMode=>"theme.toggle_glass",ToggleLeftDock=>"dock.toggle_left",ToggleBottomDock=>"dock.toggle_bottom",ToggleRightDock=>"dock.toggle_right",ToggleSplitPanel=>"layout.toggle_split");
-        bind!(SwitchExtensions=>"env.extensions");
+        // A sheet may contain an unsaved draft or a confirmation. Its key
+        // handler owns navigation until it closes, even for GPUI actions.
+        if self.ui.sheet.is_none() {
+            macro_rules! bind {
+                ($($event:ty => $id:literal),* $(,)?) => {
+                    $(root = root.on_action(cx.listener(|s, _: &$event, _, cx| s.run_command($id, cx)));)*
+                };
+            }
+            bind!(
+                ToggleCommandPalette => "palette.toggle",
+                SwitchMissionControl => "env.mission_control",
+                SwitchEditor => "env.editor",
+                SwitchAi => "env.ai",
+                SwitchCollaboration => "env.collaboration",
+                SwitchModelCockpit => "env.model_cockpit",
+                SwitchExtensions => "env.extensions",
+                ToggleTheme => "theme.toggle",
+                ToggleGlassMode => "theme.toggle_glass",
+                ToggleLeftDock => "dock.toggle_left",
+                ToggleBottomDock => "dock.toggle_bottom",
+                ToggleRightDock => "dock.toggle_right",
+                ToggleSplitPanel => "layout.toggle_split",
+            );
+        } else if self.ui.sheet.is_some_and(Sheet::is_picker) {
+            root = root
+                .key_context("CommandPalette")
+                .on_action(cx.listener(|s, _: &NextPaletteItem, _, cx| s.move_picker("down", cx)))
+                .on_action(cx.listener(|s, _: &PrevPaletteItem, _, cx| s.move_picker("up", cx)))
+                .on_action(cx.listener(|s, _: &RunSelectedPaletteItem, _, cx| {
+                    s.submit(cx);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|s, _: &ToggleCommandPalette, _, cx| {
+                    s.run_command("palette.toggle", cx)
+                }));
+        }
         if l.active_environment == View::Extensions && self.ui.sheet.is_none() {
             root = root
                 .key_context("Extensions")

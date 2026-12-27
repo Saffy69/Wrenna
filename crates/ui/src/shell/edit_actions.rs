@@ -2,7 +2,7 @@ use super::*;
 use forge_extensions::{Registry, Snippet};
 use gpui_component::input::{EditorState, Rope, RopeExt};
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Range};
 
 fn keywords(lang: &str) -> &'static str {
     match lang {
@@ -161,6 +161,28 @@ fn comment(text: &str, lang: &str) -> String {
     format!("{indent}{edit}{trailing}")
 }
 
+// GPUI keeps the original selection active when another is added. Walk
+// past every existing selection, wrapping to the start of the buffer once.
+fn next_match(text: &str, selections: &[(Range<usize>, bool)]) -> Option<Range<usize>> {
+    let ((active, _), others) = selections.split_first()?;
+    let needle = &text[active.clone()];
+    if needle.is_empty() {
+        return None;
+    }
+    // EditorState::selections returns the remaining ranges in text order.
+    for region in [active.end..text.len(), 0..active.start] {
+        for (offset, _) in text[region.clone()].match_indices(needle) {
+            let start = region.start + offset;
+            let end = start + needle.len();
+            let i = others.partition_point(|(range, _)| range.end <= start);
+            if others.get(i).is_none_or(|(range, _)| range.start >= end) {
+                return Some(start..end);
+            }
+        }
+    }
+    None
+}
+
 impl ForgeShell {
     pub(super) fn edit_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.workspace.current() else {
@@ -184,9 +206,8 @@ impl ForgeShell {
                             .find(|c: char| !c.is_alphanumeric() && c != '_')
                             .unwrap_or(text.len() - range.end);
                     v.set_selected_range(left..right, cx);
-                } else if let Some(pos) = text[range.end..].find(&text[range.clone()]) {
-                    let start = range.end + pos;
-                    v.add_selection(start..start + range.len(), cx);
+                } else if let Some(next) = next_match(&text, &v.selections()) {
+                    v.add_selection(next, cx);
                 }
             }
             _ => {
@@ -236,6 +257,20 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn next_match_skips_selected_occurrences_and_wraps_once() {
+        let source = "α β α β α β α";
+        let mut selections = vec![(6..8, true)];
+        assert_eq!(next_match(source, &selections), Some(12..14));
+        selections.push((12..14, false));
+        assert_eq!(next_match(source, &selections), Some(18..20));
+        selections.push((18..20, false));
+        assert_eq!(next_match(source, &selections), Some(0..2));
+        selections.insert(1, (0..2, false));
+        assert_eq!(next_match(source, &selections), None);
+        assert_eq!(next_match(source, &[(0..0, false)]), None);
+    }
+
     #[test]
     fn snippet_text_edit_replaces_the_whole_prefix_at_unicode_boundaries() {
         let source = "line 1\n🦀 π  rsfreq+1";

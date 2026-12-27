@@ -372,39 +372,6 @@ impl Ui {
             self.bg_canvas
         }))
     }
-
-    pub fn tab(
-        &self,
-        id: impl Into<SharedString>,
-        name: &str,
-        selected: bool,
-        cx: &mut Context<ForgeShell>,
-        action: impl Fn(&mut ForgeShell, &mut Context<ForgeShell>) + 'static,
-    ) -> gpui::Stateful<Div> {
-        self.choice(id, selected.then(|| self.select()), cx, action)
-            .h_full()
-            .px(self.p(17.))
-            .rounded_b_none()
-            .when(selected, |s| {
-                s.border_b_2().border_color(self.accent_primary)
-            })
-            .child(
-                self.label(
-                    name.to_string(),
-                    13.,
-                    if selected {
-                        self.text_primary
-                    } else {
-                        self.text_secondary
-                    },
-                )
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                }),
-            )
-    }
 }
 
 struct Hint(SharedString, Hsla, Hsla);

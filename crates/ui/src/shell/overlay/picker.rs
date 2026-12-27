@@ -10,6 +10,9 @@ struct Choice {
 }
 enum ChoiceAction {
     Command(String),
+    Editor(&'static str),
+    Customize,
+    Preset(forge_storage::Keymap),
     Quick(usize),
     Sierra,
     Tab(usize),
@@ -20,7 +23,7 @@ enum ChoiceAction {
     Match(PathBuf, lsp_types::Position),
 }
 impl ForgeShell {
-    fn choices(&self) -> Vec<Choice> {
+    fn choices(&self, cx: &App) -> Vec<Choice> {
         if self.ui.sheet == Some(SearchProject) {
             return self
                 .ui
@@ -78,17 +81,34 @@ impl ForgeShell {
             return tabs().collect();
         }
         let mut choices = vec![];
+        let shortcut = |chord| self.ui.keyboard.palette_shortcut(chord, cx);
+        let project = self.workspace.root.is_some();
+        let editor = self.ui.last_view == Some(View::Editor)
+            && !self.ui.preview_expanded
+            && self.ui.browser.is_none()
+            && self
+                .workspace
+                .current()
+                .is_some_and(|tab| tab.state.is_some());
         for (i, (_, label)) in tools::ACTIONS.into_iter().enumerate() {
-            if label.to_lowercase().contains(&q) {
+            let alias = match i {
+                0 => "new draft",
+                1 if !project => "open folder switch branch project.open",
+                1 => "open folder project.open",
+                2 => "switch theme",
+                3 => "marketplace",
+                4 => "workspace logs",
+                _ => "",
+            };
+            if command_matches(&q, label, alias) {
                 choices.push(Choice {
                     label: label.to_owned(),
                     detail: match i {
-                        1 => "Ctrl O",
-                        2 => "Ctrl Shift T",
-                        3 => "Ctrl 6",
-                        _ => "Quick action",
-                    }
-                    .into(),
+                        1 => shortcut("ctrl-o"),
+                        2 => shortcut("ctrl-shift-t"),
+                        3 => shortcut("ctrl-6"),
+                        _ => "Quick action".into(),
+                    },
                     action: ChoiceAction::Quick(i),
                 })
             }
@@ -106,9 +126,8 @@ impl ForgeShell {
             Tabs,
             Symbols,
             SearchProject,
+            ProjectPath,
             Shortcuts,
-            GoTo,
-            SaveAs,
             NewFile,
             Missions,
             Metrics,
@@ -116,12 +135,15 @@ impl ForgeShell {
             LiveSessions,
             Sessions,
             Profile,
+            Pro,
             GitStatus,
-            Run,
             Branch,
+            Commit,
+            Run,
         ] {
-            if (sheet == Branch && self.workspace.root.is_some())
-                || (matches!(sheet, GitStatus | Run) && self.workspace.root.is_none())
+            if (matches!(sheet, GitStatus | Run | SearchProject) && !project)
+                || (matches!(sheet, Branch | Commit)
+                    && (!project || self.project.branch.is_empty()))
                 || (sheet == Run && self.project.running.is_some())
             {
                 continue;
@@ -131,23 +153,78 @@ impl ForgeShell {
             } else {
                 sheet.title()
             };
-            if title.to_lowercase().contains(&q) {
+            let (alias, chord) = match sheet {
+                Files => ("find a file quick open project.files", Some("ctrl-p")),
+                Tabs => ("switch tab project.tabs", Some("ctrl-shift-e")),
+                Symbols => ("find a symbol project.symbols", Some("ctrl-shift-o")),
+                SearchProject => (
+                    "find in files search saved files project.search",
+                    Some("ctrl-shift-f"),
+                ),
+                Shortcuts => ("reference help keybindings", Some("f1")),
+                NewFile => ("new file editor.new", Some("ctrl-n")),
+                Run => ("terminal", None),
+                GitStatus => ("source control", None),
+                Branch => ("git create switch", None),
+                Commit => ("git staged changes", None),
+                _ => ("", None),
+            };
+            if command_matches(&q, title, alias) {
                 choices.push(Choice {
                     label: title.into(),
-                    detail: match sheet {
-                        Files => "Ctrl P",
-                        Tabs => "Ctrl Shift E",
-                        Symbols => "Ctrl Shift O",
-                        SearchProject => "Ctrl Shift F",
-                        Shortcuts => "F1",
-                        GoTo => "Ctrl G",
-                        NewFile => "Ctrl N",
-                        SaveAs => "Ctrl Shift S",
-                        _ => "Workspace",
-                    }
-                    .into(),
+                    detail: chord.map(shortcut).unwrap_or_else(|| "Workspace".into()),
                     action: ChoiceAction::Open(sheet),
                 })
+            }
+        }
+        for (label, alias, action) in [
+            (
+                "Customize keyboard shortcuts",
+                "record keybindings",
+                ChoiceAction::Customize,
+            ),
+            (
+                "Use Vim / Neovim keymap",
+                "keyboard preset",
+                ChoiceAction::Preset(forge_storage::Keymap::Vim),
+            ),
+            (
+                "Use VS Code keymap",
+                "keyboard preset",
+                ChoiceAction::Preset(forge_storage::Keymap::VsCode),
+            ),
+        ] {
+            if command_matches(&q, label, alias) {
+                choices.push(Choice {
+                    label: label.into(),
+                    detail: "Settings".into(),
+                    action,
+                });
+            }
+        }
+        if editor {
+            for &(id, title, chord) in keyboard::ACTIONS {
+                if id == "editor.new"
+                    || !id.starts_with("editor.")
+                    || (!project
+                        && matches!(id, "editor.save" | "editor.save_as" | "editor.reload"))
+                {
+                    continue;
+                }
+                let alias = match id {
+                    "editor.goto" => "go to line column",
+                    "editor.match" => "select next occurrence",
+                    "editor.suggest" => "completion snippets",
+                    "editor.wrap" => "soft wrap word wrap",
+                    _ => "",
+                };
+                if command_matches(&q, title, &format!("{id} {alias}")) {
+                    choices.push(Choice {
+                        label: title.into(),
+                        detail: shortcut(chord),
+                        action: ChoiceAction::Editor(id),
+                    });
+                }
             }
         }
         for c in self.core.lock().commands().filter(&q) {
@@ -166,16 +243,28 @@ impl ForgeShell {
             }
             choices.push(Choice {
                 label: c.title.clone(),
-                detail: c
-                    .shortcut
-                    .as_deref()
-                    .map(shortcut)
+                detail: keyboard::ACTIONS
+                    .iter()
+                    .find(|a| a.0 == c.id)
+                    .map(|a| shortcut(a.2))
                     .unwrap_or_else(|| c.category.clone()),
                 action: ChoiceAction::Command(c.id.clone()),
             })
         }
         // Commands stay in place as the background file scan completes.
         if !q.is_empty() {
+            // Keep exact command names (such as Save) ahead of incidental
+            // token matches while retaining stable order within each rank.
+            choices.sort_by_key(|choice| {
+                let label = choice.label.to_lowercase();
+                if label == q {
+                    0
+                } else if label.starts_with(&q) {
+                    1
+                } else {
+                    2
+                }
+            });
             for entry in self.ui.navigator.visible() {
                 if let navigation::Destination::File(path) = &entry.target
                     && !self
@@ -195,12 +284,24 @@ impl ForgeShell {
         choices
     }
     pub(super) fn choose(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(choice) = self.choices().into_iter().nth(i) else {
+        let Some(choice) = self.choices(cx).into_iter().nth(i) else {
             return;
         };
         self.open(None);
         match choice.action {
             ChoiceAction::Command(cmd) => self.run_command(&cmd, cx),
+            ChoiceAction::Editor(id) => {
+                if let Some(tab) = self.workspace.current() {
+                    self.ui.keyboard.pending = Some((id, tab.id));
+                    self.ui.focus_request = Some(FocusTarget::Editor);
+                }
+            }
+            ChoiceAction::Customize => self.customize_shortcuts(true),
+            ChoiceAction::Preset(preset) => {
+                let mut prefs = self.ui.keyboard.prefs.clone();
+                prefs.preset = preset;
+                self.save_keyboard(prefs);
+            }
             ChoiceAction::Quick(i) => self.quick(i, cx),
             ChoiceAction::Sierra => self.open_sierra(cx),
             ChoiceAction::Tab(i) => {
@@ -216,6 +317,7 @@ impl ForgeShell {
                 self.show_sessions(cx);
             }
             ChoiceAction::Open(GitStatus) => self.git_status(cx),
+            ChoiceAction::Open(sheet @ (Branch | Commit)) => self.start_git_review(sheet, cx),
             ChoiceAction::Open(sheet) => self.open(Some(sheet)),
             ChoiceAction::Match(path, position) => {
                 self.workspace.select(&path, false);
@@ -229,8 +331,8 @@ impl ForgeShell {
         }
     }
 
-    pub(super) fn navigate_picker(&mut self, key: &str) {
-        let count = self.choices().len();
+    pub(in crate::shell) fn move_picker(&mut self, key: &str, cx: &mut Context<Self>) {
+        let count = self.choices(cx).len();
         let page = {
             let state = self.ui.picker_scroll.0.borrow();
             // UniformList stores the whole viewport as item.size. Compute
@@ -243,9 +345,18 @@ impl ForgeShell {
                 })
         };
         self.ui.selected = next_row(self.ui.selected, count, page, key);
+        cx.notify();
         self.ui
             .picker_scroll
             .scroll_to_item(self.ui.selected, ScrollStrategy::Nearest);
+    }
+
+    pub(super) fn cycle_picker(&mut self, current: Sheet, reverse: bool) {
+        let modes = [Palette, Files, Tabs, Symbols, SearchProject];
+        if let Some(i) = modes.iter().position(|s| *s == current) {
+            let step = if reverse { modes.len() - 1 } else { 1 };
+            self.switch_picker(modes[(i + step) % modes.len()]);
+        }
     }
 
     pub(in crate::shell) fn switch_picker(&mut self, mode: Sheet) {
@@ -273,6 +384,10 @@ impl ForgeShell {
         let selected = self.ui.selected == i;
         let tint = if selected { u.active() } else { u.ink() };
         let icon = match &choice.action {
+            ChoiceAction::Editor(_) => u.mark("editor", 18., tint).into_any_element(),
+            ChoiceAction::Customize | ChoiceAction::Preset(_) => {
+                u.mark("keyboard", 18., tint).into_any_element()
+            }
             ChoiceAction::Quick(i) => u.mark(tools::ACTIONS[*i].0, 18., tint).into_any_element(),
             ChoiceAction::Sierra => img("sierra.svg").size(u.p(20.)).into_any_element(),
             ChoiceAction::File(path) | ChoiceAction::Match(path, _) => {
@@ -363,7 +478,7 @@ impl ForgeShell {
     }
 
     pub(super) fn picker(&self, u: &Ui, sheet: Sheet, cx: &mut Context<Self>) -> Div {
-        let options = self.choices();
+        let options = self.choices(cx);
         let count = options.len();
         let search = sheet == SearchProject;
         let start_search = search && count == 0;
@@ -415,14 +530,19 @@ impl ForgeShell {
             .pr(u.p(20.))
             .gap(u.p(4.))
             .flex_none();
-        for (mode, title, tip) in [
-            (Palette, "All", "Commands and files  ·  Ctrl K"),
-            (Files, "Files", "Open file  ·  Ctrl P"),
-            (Tabs, "Tabs", "Open tabs  ·  Ctrl Shift E"),
-            (Symbols, "Symbols", "Symbols and errors  ·  Ctrl Shift O"),
-            (SearchProject, "In files", "Search project  ·  Ctrl Shift F"),
+        for (mode, title, chord) in [
+            (Palette, "All", "ctrl-k"),
+            (Files, "Files", "ctrl-p"),
+            (Tabs, "Tabs", "ctrl-shift-e"),
+            (Symbols, "Symbols", "ctrl-shift-o"),
+            (SearchProject, "In files", "ctrl-shift-f"),
         ] {
             let on = mode == sheet;
+            let tip = format!(
+                "{}  ·  {}",
+                mode.title(),
+                keyboard::default_display(chord, cx.platform_info().os)
+            );
             modes = modes.child(
                 u.choice(
                     format!("picker-{title}"),
@@ -563,17 +683,9 @@ fn command_icon(id: &str) -> &'static str {
     }
 }
 
-fn shortcut(chord: &str) -> String {
-    chord
-        .split('-')
-        .map(|part| match part {
-            "ctrl" => "Ctrl".to_owned(),
-            "shift" => "Shift".to_owned(),
-            "alt" => "Alt".to_owned(),
-            _ => part.to_uppercase(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+fn command_matches(query: &str, title: &str, aliases: &str) -> bool {
+    let haystack = format!("{title} {aliases}").to_lowercase();
+    query.split_whitespace().all(|word| haystack.contains(word))
 }
 
 #[cfg(test)]

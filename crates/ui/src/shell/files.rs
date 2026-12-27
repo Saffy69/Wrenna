@@ -188,6 +188,10 @@ impl ForgeShell {
         self.open(Some(Sheet::Notifications));
     }
     pub(super) fn block_switch(&mut self) -> bool {
+        if self.project.writing_git() {
+            self.file_error("Wait for the Git operation to finish before switching projects.");
+            return true;
+        }
         if self.workspace.tabs.iter().any(|t| t.dirty) {
             self.file_error("Save or close modified tabs before switching projects.");
             return true;
@@ -195,6 +199,11 @@ impl ForgeShell {
         false
     }
     pub fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.project.writing_git() {
+            self.file_error("Wait for the Git operation to finish before quitting.");
+            cx.notify();
+            return false;
+        }
         if self.workspace.tabs.iter().any(|t| t.dirty) {
             self.open(Some(Sheet::Unsaved(None)));
             cx.notify();

@@ -25,8 +25,7 @@ impl ForgeShell {
     }
 
     pub(super) fn mission_control(&self, u: &Ui, width: f32, cx: &mut Context<Self>) -> Div {
-        let collaborators = self.workspace.root.is_none() && width > 1150.;
-        let width = (width - if collaborators { 290. } else { 0. }).min(1050.);
+        let width = width.min(1050.);
         let narrow = width < 870. * u.type_scale;
         let compact = u.height < 780.;
         let drafts = self.ui.missions.items();
@@ -79,7 +78,7 @@ impl ForgeShell {
                 .h(u.p(44.))
                 .gap(u.p(10.))
                 .child(u.icon(glyph, 17.))
-                .child(u.text(label).flex_1())
+                .child(u.text(label).flex_1().min_w_0().text_ellipsis_middle())
                 .child(
                     u.sub(detail)
                         .text_ellipsis_middle()
@@ -126,11 +125,16 @@ impl ForgeShell {
             ("folder", "Files", "Browse project"),
             ("ai", "Assistant", "Open chat"),
             ("team", "Team chat", "Open channels"),
-            ("branch", "Changes", "Source control"),
+            ("link", "Sessions", "Create or join"),
+            ("branch", "Changes", "Review Git"),
         ] {
             actions = actions.child(
                 u.hit(format!("overview-{icon}"), cx, move |s, cx| match icon {
                     "team" => s.run_command("env.collaboration", cx),
+                    "link" => {
+                        s.run_command("env.collaboration", cx);
+                        s.show_sessions(cx);
+                    }
                     "folder" => {
                         s.run_command("env.editor", cx);
                         s.browse(PathBuf::new(), cx);
@@ -148,6 +152,7 @@ impl ForgeShell {
                 .border_1()
                 .border_color(u.hairline())
                 .when(narrow, |d| d.flex_col().justify_center().gap(u.p(6.)))
+                .tooltip(u.hint(detail))
                 .child(u.icon(icon, if compact { 20. } else { 23. }))
                 .child(
                     col()
@@ -311,33 +316,24 @@ impl ForgeShell {
                     .child(recent)
                     .child(activity),
             );
-        row()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(u.bg_surface)
-            .child(
-                col()
-                    .relative()
-                    .flex_1()
-                    .h_full()
-                    .overflow_hidden()
-                    .child(
-                        col()
-                            .id("mission-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.ui.mission_scroll)
-                            .items_center()
-                            .child(body),
-                    )
-                    .child(gpui_component::scroll::Scrollbar::vertical(
-                        &self.ui.mission_scroll,
-                    )),
-            )
-            .when(collaborators, |d| {
-                d.child(u.separator().h_full())
-                    .child(self.collaboration(u, false, cx))
-            })
+        row().flex_1().min_w_0().h_full().bg(u.bg_surface).child(
+            col()
+                .relative()
+                .flex_1()
+                .h_full()
+                .overflow_hidden()
+                .child(
+                    col()
+                        .id("mission-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.ui.mission_scroll)
+                        .items_center()
+                        .child(body),
+                )
+                .child(gpui_component::scroll::Scrollbar::vertical(
+                    &self.ui.mission_scroll,
+                )),
+        )
     }
 }

@@ -218,7 +218,7 @@ pub(super) fn sierra(now: i64) -> Vec<Post> {
         ("Priya",21,"Good catch. How does it look with a tighter crop?",vec![],true),
         ("Maya",15,"Much better. I moved the crop up and left the lake in frame.",vec!["assets/alpine-night.webp"],true),
         ("Sahil",12,"The night version looks great. Can we use it in the trail preview too?",vec!["src/TrailMap.tsx"],false),
-        ("Safal",5,"Yes. I’ll hook it up and check both themes before we merge.",vec![],false),
+        ("You",5,"Yes. I’ll hook it up and check both themes before we merge.",vec![],false),
     ].into_iter().enumerate() {
         rows.push(Post{id:id(j as u128+1),at:now.saturating_sub(minutes*60_000),room:3,author:author.into(),text:text.into(),files:files.into_iter().map(PathBuf::from).collect(),parent:reply.then(||id(1)),..Post::default()});
     }

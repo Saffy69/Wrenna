@@ -90,13 +90,13 @@ impl ForgeShell {
             self.open(Some(Sheet::GitStatus));
             self.refresh_git(cx)
         } else {
-            self.open(Some(Sheet::Branch))
+            self.open(Some(Sheet::Projects))
         }
     }
 
     pub(super) fn branch_name(&self) -> String {
         if self.workspace.root.is_none() {
-            tools::BRANCHES[self.ui.branch].into()
+            "Open folder".into()
         } else if self.project.branch.is_empty() {
             "Git".into()
         } else {
