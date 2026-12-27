@@ -182,6 +182,14 @@ impl Team {
         }
         true
     }
+    fn follow_quote(&mut self, id: Uuid, available: f32) {
+        // A narrow thread replaces the timeline. Reveal the original in the
+        // main panel while keeping an adjacent thread and both drafts intact.
+        if self.thread.is_some() && split(available).is_none() {
+            self.show_thread(None);
+        }
+        self.reveal_original(id);
+    }
     fn reveal_original(&mut self, id: Uuid) {
         let c = Conversation::new(&self.posts, self.room);
         let Some(index) = c.messages.iter().position(|p| p.id == id && p.timeline()) else {
@@ -1045,12 +1053,14 @@ impl ForgeShell {
             .gap(u.p(if thread { 4. } else { 6. }))
             .child(head)
             .when(pending, |d| d.child(u.sub("Waiting for original message…")))
-            .when_some(
-                post.reply_to.filter(|_| !thread && !pending),
-                |d, target| {
-                    d.child(self.reply_preview(u, c.roots.get(&target).copied(), Some(id), cx))
-                },
-            )
+            .when_some(post.reply_to, |d, target| {
+                d.child(self.reply_preview(
+                    u,
+                    c.roots.get(&target).copied(),
+                    Some(format!("{prefix}-original-{id}")),
+                    cx,
+                ))
+            })
             .when_some(post.quote.as_ref(), |d, q| {
                 d.child(
                     u.sub(q.clone())
@@ -1144,35 +1154,33 @@ impl ForgeShell {
             let mut entries = people.values().copied().collect::<Vec<_>>();
             entries.sort_unstable();
             let entries = entries.join(", ");
-            if !thread || post.parent.is_some() {
-                badges = badges.child(
-                    u.choice(
-                        format!("{prefix}-{icon}-{id}"),
-                        Some(if mine { u.select() } else { u.hover() }),
-                        cx,
-                        move |s, cx| s.send_team(s.team.target(Some(id)), Some(reaction), cx),
-                    )
-                    .gap(u.p(7.))
-                    .h(u.p(26.))
-                    .rounded_full()
-                    .px(u.p(10.))
-                    .aria_selected(mine)
-                    .tooltip(u.hint(entries))
-                    .child(
-                        u.icon(icon, 15.)
-                            .text_color(if reaction == Reaction::Heart {
-                                rgb(0xf44e66).into()
-                            } else {
-                                u.status_warning
-                            }),
-                    )
-                    .child(
-                        u.sub(people.len().to_string())
-                            .font_weight(FontWeight::MEDIUM),
-                    ),
-                );
-                any = true;
-            }
+            badges = badges.child(
+                u.choice(
+                    format!("{prefix}-{icon}-{id}"),
+                    Some(if mine { u.select() } else { u.hover() }),
+                    cx,
+                    move |s, cx| s.send_team(s.team.target(Some(id)), Some(reaction), cx),
+                )
+                .gap(u.p(7.))
+                .h(u.p(26.))
+                .rounded_full()
+                .px(u.p(10.))
+                .aria_selected(mine)
+                .tooltip(u.hint(entries))
+                .child(
+                    u.icon(icon, 15.)
+                        .text_color(if reaction == Reaction::Heart {
+                            rgb(0xf44e66).into()
+                        } else {
+                            u.status_warning
+                        }),
+                )
+                .child(
+                    u.sub(people.len().to_string())
+                        .font_weight(FontWeight::MEDIUM),
+                ),
+            );
+            any = true;
         }
         if any {
             if !thread && !readonly {
@@ -1827,6 +1835,38 @@ mod tests {
         assert_eq!(c.replies(quoted.id), &[&discussion]);
         assert_eq!(c.replies(SIERRA_ROOT).len(), 3);
         assert_eq!(c.results(&team, "detail"), vec![(&quoted, &discussion)]);
+    }
+
+    #[test]
+    fn following_a_thread_quote_reveals_the_timeline_and_preserves_drafts() {
+        for (available, keep_thread) in [(600., false), (980., true)] {
+            let mut team = Team {
+                posts: sierra(0),
+                ..Default::default()
+            };
+            team.switch(3);
+            let quoted = Post {
+                id: Uuid::new_v4(),
+                room: 3,
+                reply_to: Some(SIERRA_ROOT),
+                ..Default::default()
+            };
+            let id = quoted.id;
+            team.merge(vec![quoted]);
+            let main = team.target(None);
+            let thread = team.target(Some(id));
+            team.insert(main, "Main draft".into());
+            team.insert(thread, "Thread draft".into());
+            team.open_search();
+            team.reveal((id, id));
+            team.follow_quote(SIERRA_ROOT, available);
+            assert!(!team.searching);
+            assert_eq!(team.timeline_highlight, Some(SIERRA_ROOT));
+            assert_eq!(team.focus, Some(main));
+            assert_eq!(team.thread, keep_thread.then_some(id));
+            assert_eq!(team.drafts[&main].insert.as_deref(), Some("Main draft"));
+            assert_eq!(team.drafts[&thread].insert.as_deref(), Some("Thread draft"));
+        }
     }
 
     #[test]

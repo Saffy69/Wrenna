@@ -353,7 +353,13 @@ impl Team {
         }
         let draft = self.drafts.entry(target).or_default();
         self.error.clear();
-        if let Ok(relative) = path.strip_prefix(root)
+        // Windows pickers return ordinary drive paths while the project root
+        // uses a verbatim prefix. Strip equivalent prefixes only for matching.
+        #[cfg(windows)]
+        let relative = dunce::simplified(path).strip_prefix(dunce::simplified(root));
+        #[cfg(not(windows))]
+        let relative = path.strip_prefix(root);
+        if let Ok(relative) = relative
             && reference(relative)
             && editor::checked_file(root, relative).is_ok()
         {
@@ -1191,5 +1197,39 @@ mod tests {
         );
         assert!(history(&shared, &HashSet::new()).is_err());
         assert!(!has_history(&root));
+    }
+
+    #[test]
+    fn folder_chat_accepts_picker_paths_and_writes_portable_references() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("Project");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let relative = PathBuf::from("src").join("雪.rs");
+        let file = root.join(&relative);
+        fs::write(&file, "local only").unwrap();
+        #[cfg(windows)]
+        let picked = dunce::simplified(&file);
+        #[cfg(not(windows))]
+        let picked = file.as_path();
+        let mut team = Team::default();
+        let target = team.target(None);
+        team.attach(target, &root, picked);
+        assert!(team.error.is_empty());
+        team.attach(target, &root, &file);
+        team.attach(target, &root, &temp.path().join("outside.rs"));
+        assert!(!team.error.is_empty());
+        assert_eq!(team.drafts[&target].files, vec![relative]);
+        let post = Post {
+            id: Uuid::new_v4(),
+            author: "Member".into(),
+            files: team.drafts[&target].files.clone(),
+            ..Default::default()
+        };
+        let folder = temp.path().join("FORGE-chat");
+        append(&folder, &post).unwrap();
+        let json = fs::read(folder.join(format!("{}.json", post.id))).unwrap();
+        let json = serde_json::from_slice::<serde_json::Value>(&json).unwrap();
+        assert_eq!(json["files"][0], "src/雪.rs");
+        assert_eq!(history(&folder, &HashSet::new()).unwrap(), vec![post]);
     }
 }

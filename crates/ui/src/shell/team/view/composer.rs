@@ -5,52 +5,55 @@ impl ForgeShell {
         &self,
         u: &Ui,
         original: Option<&Post>,
-        sent: Option<Uuid>,
+        sent_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let sent = sent_key.is_some();
         let mut preview = row()
             .min_w_0()
             .gap(u.p(5.))
             .rounded(u.p(8.))
             .bg(u.active().opacity(if u.light() { 0.055 } else { 0.09 }))
-            .when(sent.is_some(), |d| d.max_w(u.p(558. * u.type_scale)));
+            .when(sent, |d| d.max_w(u.p(558. * u.type_scale)));
         if let Some(post) = original {
             let id = post.id;
             let name = post.author.split_whitespace().collect::<Vec<_>>().join(" ");
-            let label = if sent.is_some() {
+            let label = if sent {
                 name
             } else {
                 format!("Replying to {name}")
             };
-            let key = sent.map_or_else(|| "draft-original".into(), |id| format!("original-{id}"));
+            let key = sent_key.unwrap_or_else(|| "draft-original".into());
             preview = preview.child(
-                u.hit(key, cx, move |s, _| s.team.reveal_original(id))
-                    .min_w_0()
-                    .flex_1()
-                    .gap(u.p(8.))
-                    .px(u.p(9.))
-                    .py(u.p(6.))
-                    .aria_label(format!("Show original message from {}", post.author))
-                    .tooltip(u.hint("Show original message"))
-                    .child(u.mark("reply", 15., u.active()))
-                    .child(
-                        u.label(label, 12.5, u.active())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .max_w(gpui::relative(0.48)),
+                u.hit(key, cx, move |s, _| {
+                    s.team.follow_quote(id, s.ui.docks.available)
+                })
+                .min_w_0()
+                .flex_1()
+                .gap(u.p(8.))
+                .px(u.p(9.))
+                .py(u.p(6.))
+                .aria_label(format!("Show original message from {}", post.author))
+                .tooltip(u.hint("Show original message"))
+                .child(u.mark("reply", 15., u.active()))
+                .child(
+                    u.label(label, 12.5, u.active())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .max_w(gpui::relative(0.48)),
+                )
+                .child(
+                    u.sub(
+                        if post.text.trim().is_empty()
+                            && (self.team.session.files.contains_key(&post.id)
+                                || self.team.session.calls.contains_key(&post.id))
+                        {
+                            self.team.message_text(post).replace('\n', " · ")
+                        } else {
+                            post.excerpt()
+                        },
                     )
-                    .child(
-                        u.sub(
-                            if post.text.trim().is_empty()
-                                && (self.team.session.files.contains_key(&post.id)
-                                    || self.team.session.calls.contains_key(&post.id))
-                            {
-                                self.team.message_text(post).replace('\n', " · ")
-                            } else {
-                                post.excerpt()
-                            },
-                        )
-                        .flex_1(),
-                    ),
+                    .flex_1(),
+                ),
             );
         } else {
             preview = preview.child(
@@ -64,7 +67,7 @@ impl ForgeShell {
                     .child(u.sub("Original message unavailable")),
             );
         }
-        preview.when(sent.is_none(), |d| {
+        preview.when(!sent, |d| {
             d.child(
                 action(
                     u,

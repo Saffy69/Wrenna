@@ -42,9 +42,24 @@ pub(super) struct Post {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(windows, serde(serialize_with = "write_references"))]
     pub files: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
+}
+
+// Only Windows interprets backslashes as separators. Write its validated
+// relative paths with slashes so a Unix checkout can open the same files.
+#[cfg(windows)]
+fn write_references<S: serde::Serializer>(
+    files: &[PathBuf],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        files
+            .iter()
+            .map(|file| file.to_string_lossy().replace('\\', "/")),
+    )
 }
 
 pub(super) fn reference(path: &Path) -> bool {
@@ -348,6 +363,20 @@ mod tests {
             vec![post]
         );
     }
+    #[test]
+    #[cfg(unix)]
+    fn folder_references_preserve_unix_backslash_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let post = Post {
+            id: Uuid::new_v4(),
+            author: "Member".into(),
+            files: vec![PathBuf::from(r"src/a\b.rs")],
+            ..Default::default()
+        };
+        append(dir.path(), &post).unwrap();
+        assert_eq!(history(dir.path(), &HashSet::new()).unwrap(), vec![post]);
+    }
+
     #[test]
     fn old_channel_records_read_and_references_are_relative() {
         let post:Post=serde_json::from_str(r#"{"id":"ffbc7307-11a8-4c3c-b4ea-326aaad0dbb2","at":2,"author":"a","text":"b","room":1,"quote":"q"}"#).unwrap();
