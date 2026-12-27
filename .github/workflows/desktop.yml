@@ -67,21 +67,23 @@ jobs:
           rustc -vV
           cargo -V
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: python scripts/checked.py cargo fmt --all -- --check
       - name: Run the example tests
-        run: cargo test --offline --manifest-path examples/Sierra/Cargo.toml
+        run: python scripts/checked.py cargo test --offline --manifest-path examples/Sierra/Cargo.toml
       - name: Build the desktop
-        run: cargo build --release --locked -p forge-desktop
+        id: build
+        run: python scripts/checked.py cargo build --release --locked -p forge-desktop
       - name: Run workspace tests
-        run: cargo test --release --workspace --locked --no-fail-fast
+        run: python scripts/checked.py cargo test --release --workspace --locked --no-fail-fast
       - name: Check workspace warnings
-        run: cargo clippy --release --workspace --locked --all-targets -- -D warnings
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: python scripts/checked.py cargo clippy --release --workspace --locked --all-targets -- -D warnings
       - name: Check startup, storage and restart on X11
-        if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/forge
+        if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux'"
+        run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/forge
       - name: Check startup, storage and restart on macOS
-        if: runner.os == 'macOS'
-        run: python scripts/smoke.py target/release/forge
+        if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS'"
+        run: python scripts/checked.py python scripts/smoke.py target/release/forge
       - name: Check startup, storage and restart on Windows
-        if: runner.os == 'Windows'
-        run: python scripts/smoke.py target/release/forge.exe
+        if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows'"
+        run: python scripts/checked.py python scripts/smoke.py target/release/forge.exe
