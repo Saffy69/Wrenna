@@ -2,12 +2,35 @@
 use super::*;
 use std::{
     io::{self, Read},
-    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as platform;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+
+pub(super) const SHELL_NAME: &str = if cfg!(windows) { "cmd.exe" } else { "sh" };
+
+/// Console tools in the workbench should not open separate Windows consoles.
+pub(super) fn quiet_command(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(program);
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(unix)]
+    Command::new(program)
+}
 
 #[derive(Copy, Clone, Default, PartialEq, Eq)]
 pub(super) enum Dock {
@@ -119,7 +142,7 @@ impl CommandOutput {
 }
 
 fn git(root: &Path, args: &[&str]) -> io::Result<String> {
-    let result = Command::new("git")
+    let result = quiet_command("git")
         .current_dir(root)
         .args([
             "--no-optional-locks",
@@ -140,7 +163,7 @@ fn git(root: &Path, args: &[&str]) -> io::Result<String> {
 fn changes(root: &Path) -> io::Result<(String, Vec<(String, String)>)> {
     let branch = git(root, &["branch", "--show-current"])?;
     let prefix = git(root, &["rev-parse", "--show-prefix"])?;
-    let prefix = prefix.trim_end_matches('\n');
+    let prefix = prefix.trim_end_matches(['\n', '\r']);
     let status = git(
         root,
         &[
@@ -169,7 +192,7 @@ fn changes(root: &Path) -> io::Result<(String, Vec<(String, String)>)> {
 fn diff(root: &Path, file: &str) -> io::Result<String> {
     let mut out = String::new();
     for staged in [false, true] {
-        let mut cmd = Command::new("git");
+        let mut cmd = quiet_command("git");
         cmd.current_dir(root).args([
             "--no-optional-locks",
             "--literal-pathspecs",
@@ -222,29 +245,30 @@ fn diff(root: &Path, file: &str) -> io::Result<String> {
     Ok(out)
 }
 
-/// A shared pipe preserves stdout/stderr ordering. Drain it independently
-/// of the frame rate and retain only the newest 64 KiB.
+/// Use a single pipe so stdout and stderr stay in order. Dropping the
+/// builder after spawn closes both of the parent's copies of the writer.
+fn shell(root: &Path, program: &Path) -> io::Result<(Command, io::PipeReader)> {
+    let (reader, writer) = io::pipe()?;
+    let mut cmd = Command::new(program);
+    cmd.current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
+    Ok((cmd, reader))
+}
+
+/// Drain output independently of the frame rate and retain only the newest 64 KiB.
 fn run(
     root: &Path,
     command: &str,
     stop: &AtomicBool,
     mut publish: impl FnMut(CommandOutput),
 ) -> io::Result<CommandOutput> {
-    use rustix::{
-        fs::{OFlags, fcntl_setfl},
-        process::{Pid, Signal, kill_process_group},
-    };
     const LIMIT: usize = 65536;
-    let (mut reader, writer) = io::pipe()?;
-    fcntl_setfl(&reader, OFlags::NONBLOCK)?;
-    let mut child = Command::new("sh")
-        .args(["-c", command])
-        .current_dir(root)
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(writer.try_clone()?)
-        .stderr(writer)
-        .spawn()?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(CommandOutput::new(String::new(), CommandState::Stopped));
+    }
+    let (mut child, group, mut reader) = platform::start(root, command)?;
     let mut tail = std::collections::VecDeque::<u8>::with_capacity(LIMIT);
     let mut chunk = [0; 16384];
     let mut last = Instant::now();
@@ -255,12 +279,16 @@ fn run(
     loop {
         // Only signal the process group while its original leader is unreaped.
         if !stopped && status.is_none() && stop.load(Ordering::Relaxed) {
-            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+            if let Err(e) = group.stop() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
             stopped = true;
         }
         let mut idle = false;
         for _ in 0..64 {
-            match reader.read(&mut chunk) {
+            match platform::read_available(&mut reader, &mut chunk) {
                 Ok(0) => {
                     idle = true;
                     break;
@@ -278,8 +306,11 @@ fn run(
                     break;
                 }
                 Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if status.is_none() {
+                        let _ = group.stop();
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
                     return Err(e);
                 }
             }
@@ -908,7 +939,7 @@ impl ForgeShell {
                         });
                 } else if !compact {
                     controls =
-                        controls.child(u.sub("sh").font_family("JetBrains Mono").mr(u.p(4.)));
+                        controls.child(u.sub(SHELL_NAME).font_family("JetBrains Mono").mr(u.p(4.)));
                 }
                 controls = controls.child(
                     u.button(
@@ -991,30 +1022,31 @@ mod tests {
     #[test]
     fn verbose_commands_have_bounded_ordered_output() {
         let tmp = tempfile::tempdir().unwrap();
-        let log = run(
-            tmp.path(),
-            "head -c 150000 /dev/zero; echo finished >&2",
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
+        std::fs::write(tmp.path().join("verbose"), vec![b'a'; 150_000]).unwrap();
+        #[cfg(unix)]
+        let command = "cat verbose && echo finished >&2";
+        #[cfg(windows)]
+        let command = "type verbose && echo finished>&2";
+        let log = run(tmp.path(), command, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(log.state, CommandState::Exited(0));
         assert!(
             log.text.len() < 66000
-                && log.text.contains("earlier output omitted")
-                && log.text.contains("finished")
+                && log.text.starts_with("… earlier output omitted …\naaaa")
+                && log.text.trim_end().ends_with("aaaafinished")
         );
     }
+
     #[test]
     fn command_state_is_separate_from_the_original_output() {
         let tmp = tempfile::tempdir().unwrap();
-        let log = run(
-            tmp.path(),
-            "printf '\n  value  \r\n\n'; printf 'oops\n' >&2; exit 17",
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(log.text, "\n  value  \r\n\noops\n");
+        std::fs::write(tmp.path().join("out"), "\r\n  value  \r\n\r\n").unwrap();
+        std::fs::write(tmp.path().join("err"), "oops\r\n").unwrap();
+        #[cfg(unix)]
+        let (command, silent_command) = ("cat out; cat err >&2; exit 17", "true");
+        #[cfg(windows)]
+        let (command, silent_command) = ("type out & type err >&2 & exit /b 17", "exit /b 0");
+        let log = run(tmp.path(), command, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(log.text, "\r\n  value  \r\n\r\noops\r\n");
         assert_eq!(log.state, CommandState::Exited(17));
         assert_eq!(
             log.lines
@@ -1023,26 +1055,95 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["  value  ", "", "oops"]
         );
-        let silent = run(tmp.path(), "true", &AtomicBool::new(false), |_| {}).unwrap();
+        let silent = run(tmp.path(), silent_command, &AtomicBool::new(false), |_| {}).unwrap();
         assert!(silent.lines.is_empty());
         assert_eq!(silent.state, CommandState::Exited(0));
     }
 
     #[test]
-    fn stop_terminates_the_command_group() {
+    fn stop_before_launch_skips_the_command() {
         let tmp = tempfile::tempdir().unwrap();
-        let log = run(tmp.path(), "sleep 4", &AtomicBool::new(true), |_| {}).unwrap();
+        let log = run(
+            tmp.path(),
+            "echo ran > marker",
+            &AtomicBool::new(true),
+            |_| {},
+        )
+        .unwrap();
         assert_eq!(log.state, CommandState::Stopped);
+        assert!(!tmp.path().join("marker").exists());
     }
+
+    #[test]
+    fn stop_during_the_command_keeps_the_published_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let command = "echo running; sleep 5";
+        #[cfg(windows)]
+        let command = "for /l %i in (1,1,1000000) do @echo running";
+        let stop = AtomicBool::new(false);
+        let log = run(tmp.path(), command, &stop, |output| {
+            assert_eq!(output.state, CommandState::Running);
+            assert!(output.text.contains("running"));
+            stop.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+        assert_eq!(log.state, CommandState::Stopped);
+        assert!(log.text.contains("running"));
+    }
+
+    #[test]
+    fn stop_terminates_the_command_group() {
+        // Keep a child of the shell blocked on a full output pipe until Stop.
+        // Killing just the shell would leave the child writing the entire file.
+        let tmp = tempfile::tempdir().unwrap();
+        let size = 4 * 1024 * 1024;
+        std::fs::write(tmp.path().join("large"), vec![b'x'; size]).unwrap();
+        #[cfg(unix)]
+        let command = "cat large && echo done";
+        #[cfg(windows)]
+        let command = "cmd.exe /D /C type large && echo done";
+        let (mut child, group, mut reader) = platform::start(tmp.path(), command).unwrap();
+        let mut buffer = [0; 8192];
+        let mut received = 0;
+        let start = Instant::now();
+        loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "pipe stayed open"
+            );
+            match platform::read_available(&mut reader, &mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if received == 0 {
+                        group.stop().unwrap();
+                        child.wait().unwrap();
+                    }
+                    received += n;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert!(received > 0 && received < size, "read {received} bytes");
+    }
+
     #[test]
     fn command_runs_in_the_chosen_project() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("example"), "sample").unwrap();
-        assert!(
-            run(tmp.path(), "cat example", &AtomicBool::new(false), |_| {})
-                .unwrap()
-                .text
-                .contains("sample")
-        );
+        let project = tmp.path().join("test & café");
+        std::fs::create_dir(&project).unwrap();
+        let root = project.canonicalize().unwrap();
+        std::fs::write(root.join("sample & file"), "sample").unwrap();
+        #[cfg(unix)]
+        let command = r#"cat "sample & file""#;
+        #[cfg(windows)]
+        let command = r#"type "sample & file""#;
+        let log = run(&root, command, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(log.state, CommandState::Exited(0));
+        assert_eq!(log.text, "sample");
     }
 }

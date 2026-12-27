@@ -3,11 +3,7 @@
 use super::*;
 use gpui_component::input::{GutterDecoration, GutterDecorationCollection};
 use similar::{DiffTag, TextDiff};
-use std::{
-    io::Read,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{io::Read, path::Path, process::Stdio};
 
 const LIMIT: usize = 1024 * 1024;
 const LINE_LIMIT: usize = 50_000;
@@ -43,7 +39,12 @@ impl Gutter {
 /// A workspace can be a subdirectory of the repository. Use the literal
 /// path relative to it. Do not run a text converter or fetch missing objects.
 fn head_text(root: &Path, path: &Path) -> Option<Arc<str>> {
-    let mut child = Command::new("git")
+    let path = path.to_str()?;
+    // Git's revision syntax uses forward slashes even on Windows. Backslashes
+    // are valid filename characters on Unix and must be left alone there.
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
+    let mut child = project_tools::quiet_command("git")
         .current_dir(root)
         .env("GIT_NO_LAZY_FETCH", "1")
         .args([
@@ -52,7 +53,7 @@ fn head_text(root: &Path, path: &Path) -> Option<Arc<str>> {
             "cat-file",
             "blob",
         ])
-        .arg(format!("HEAD:./{}", path.to_str()?))
+        .arg(format!("HEAD:./{path}"))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -227,7 +228,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
+                project_tools::quiet_command("git")
                     .current_dir(temp.path())
                     .args([
                         "-c",
@@ -237,7 +238,7 @@ mod tests {
                         "-c",
                         "commit.gpgsign=false",
                         "-c",
-                        "core.hooksPath=/dev/null"
+                        "core.hooksPath=.git/empty-hooks"
                     ])
                     .args(args)
                     .status()
@@ -247,14 +248,14 @@ mod tests {
         };
         git(&["init", "-q"]);
         let dir = temp.path().join("nested");
-        std::fs::create_dir(&dir).unwrap();
-        let file = Path::new("example file");
-        std::fs::write(dir.join(file), "old\r\n").unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let file = Path::new("src").join("example file");
+        std::fs::write(dir.join(&file), "old\r\n").unwrap();
         git(&["add", "nested"]);
         git(&["commit", "-qm", "fixture"]);
-        std::fs::write(dir.join(file), "new\n").unwrap();
+        std::fs::write(dir.join(&file), "new\n").unwrap();
         git(&["add", "nested"]);
-        assert_eq!(head_text(&dir, file).as_deref(), Some("old\n"));
+        assert_eq!(head_text(&dir, &file).as_deref(), Some("old\n"));
         assert!(head_text(&dir, Path::new("missing")).is_none());
     }
 }

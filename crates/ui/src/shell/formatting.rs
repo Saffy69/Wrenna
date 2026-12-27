@@ -2,7 +2,7 @@
 use super::*;
 use std::{
     io::{self, Write},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 fn format_json(input: &str) -> io::Result<String> {
@@ -65,7 +65,7 @@ fn format_source(lang: &str, text: &str) -> io::Result<String> {
     let mut command = match lang {
         "JSON" => return format_json(text),
         "Rust" => {
-            let mut c = Command::new("rustfmt");
+            let mut c = project_tools::quiet_command("rustfmt");
             c.args([
                 "--emit",
                 "stdout",
@@ -76,7 +76,7 @@ fn format_source(lang: &str, text: &str) -> io::Result<String> {
             ]);
             c
         }
-        "Go" => Command::new("gofmt"),
+        "Go" => project_tools::quiet_command("gofmt"),
         _ => {
             return Err(io::Error::other(
                 "Formatting is available for Rust, Go and JSON.",

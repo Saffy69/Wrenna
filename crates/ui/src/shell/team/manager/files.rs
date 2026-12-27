@@ -32,6 +32,7 @@ impl FileForm {
                 InputState::new(window, cx)
                     .placeholder(match self.op {
                         FileOp::Transfer(..) => "Full path, including file name",
+                        FileOp::Archive(_) if cfg!(windows) => r"~\Documents\Session.forge-session",
                         FileOp::Archive(_) => "~/Documents/Session.forge-session",
                     })
                     .validate(|v, _| readable(v))

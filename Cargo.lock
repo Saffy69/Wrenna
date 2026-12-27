@@ -1998,6 +1998,7 @@ dependencies = [
  "anyhow",
  "async-process",
  "chrono",
+ "dunce",
  "forge-app-core",
  "forge-common",
  "forge-live",
@@ -2021,6 +2022,7 @@ dependencies = [
  "tracing",
  "tree-sitter",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

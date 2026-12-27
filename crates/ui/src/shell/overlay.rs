@@ -724,7 +724,8 @@ impl ForgeShell {
             }
             Run => {
                 let detail = format!(
-                    "Runs once with sh in {}. Only run commands you trust. No interactive input. Press ↑ to recall your last command.",
+                    "Runs once with {} in {}. Only run commands you trust. No interactive input. Press ↑ to recall your last command.",
+                    project_tools::SHELL_NAME,
                     self.workspace.name()
                 );
                 body = body.child(note(&detail)).child(
