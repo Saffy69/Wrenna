@@ -2030,6 +2030,7 @@ dependencies = [
  "dunce",
  "forge-app-core",
  "forge-common",
+ "forge-extensions",
  "forge-live",
  "forge-sessions",
  "forge-storage",

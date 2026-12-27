@@ -312,6 +312,8 @@ impl Ui {
                 &[
                     ("Search catalog", "Ctrl F"),
                     ("Filter extensions", "Alt F"),
+                    ("Refresh from GitHub", "Ctrl R"),
+                    ("Catalog actions", "Alt M"),
                     ("Select listing or group", "↑ / ↓"),
                     ("Collapse or expand", "← / →"),
                     ("Manage selection", "Enter"),
@@ -339,7 +341,7 @@ impl Ui {
                     ("Previous tab", "Ctrl Shift Tab"),
                     ("Find", "Ctrl F"),
                     ("Replace", "Ctrl H"),
-                    ("Suggestions", "Ctrl Space"),
+                    ("Suggestions and snippets", "Ctrl Space"),
                     ("Select next match", "Ctrl D"),
                     (
                         "Duplicate line",

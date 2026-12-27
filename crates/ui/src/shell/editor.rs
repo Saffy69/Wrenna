@@ -117,6 +117,10 @@ impl Tab {
         } else {
             self.language().to_lowercase()
         };
+        // A new template starts with an empty baseline. Insert its body as
+        // one undoable edit and retain the normal scratch Save As behavior.
+        let template =
+            (self.scratch && !self.body.is_empty()).then(|| std::mem::take(&mut self.body));
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(lang)
@@ -170,6 +174,10 @@ impl Tab {
             v.create_gutter_decorations_collection(vec![], cx)
         }));
         self.saved = Some(state.read(cx).text().clone());
+        if let Some(body) = template {
+            state.update(cx, |v, cx| v.replace_all(body, window, cx));
+            self.dirty = true;
+        }
         self.state = Some(state);
         self.wrap = wrap;
     }
@@ -673,6 +681,13 @@ impl Workspace {
             ..Tab::file(path.clone(), String::new())
         });
         self.select_tab(self.tabs.len() - 1);
+    }
+    pub fn add_template(&mut self, name: &str, body: &str) {
+        self.add_scratch(name.into());
+        let index = self.current_index();
+        let tab = &mut self.tabs[index];
+        tab.body = body.into();
+        tab.dirty = true;
     }
     pub fn close(&mut self, i: usize) {
         if i < self.tabs.len() {
@@ -1391,6 +1406,39 @@ mod tests {
         ws.select(Path::new("src/main.rs"), false);
         assert_eq!(ws.current().map(Tab::name).as_deref(), Some("main.rs"));
         assert_eq!(ws.index(Pane::Left), 0);
+    }
+
+    #[test]
+    fn extension_templates_create_distinct_dirty_buffers_in_the_focused_pane_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::write(root.join("main.rs"), "original").unwrap();
+        let mut ws = Workspace::new(Some(root.clone()), None);
+        ws.tabs[0].dirty = true;
+        ws.set_split(true);
+        ws.focused = Pane::Right;
+        ws.add_template("main.rs", "first");
+        ws.add_template("main.rs", "second");
+        assert_eq!(ws.index(Pane::Left), 0);
+        assert_eq!(ws.tabs[0].body, "original");
+        assert!(ws.tabs[0].dirty);
+        assert_eq!(ws.current_index(), 2);
+        assert!(
+            ws.tabs[1..]
+                .iter()
+                .all(|tab| tab.scratch && tab.dirty && tab.language() == "Rust")
+        );
+        assert!(ws.selection().right.is_none());
+        assert_eq!(ws.selection().left.as_deref(), Some(Path::new("main.rs")));
+        ws.navigate(true);
+        assert_eq!(ws.current().unwrap().body, "first");
+        ws.select(Path::new("main.rs"), false);
+        assert_eq!(ws.current_index(), 0);
+        assert_eq!(
+            fs::read_to_string(root.join("main.rs")).unwrap(),
+            "original"
+        );
+        assert_eq!(root.read_dir().unwrap().count(), 1);
     }
 
     #[test]

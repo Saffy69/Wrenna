@@ -1,159 +1,50 @@
-//! The bundled catalog is illustrative. Only the local preview changes here.
-use super::guide;
-
-#[derive(Clone, Copy)]
-pub(super) struct Listing {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub subtitle: &'static str,
-    pub publisher: &'static str,
-    pub verified: bool,
-    pub icon: &'static str,
-    pub rating: &'static str,
-    pub downloads: &'static str,
-    pub description: &'static str,
-    pub version: &'static str,
-    pub guide: &'static guide::Guide,
-    pub previous: Option<&'static str>,
-}
-
-pub(super) const LISTINGS: [Listing; 7] = [
-    Listing {
-        id: "rust-lang.rust-analyzer",
-        name: "Rust Analyzer",
-        subtitle: "Language support for Rust",
-        publisher: "rust-lang",
-        verified: true,
-        icon: "extension-rust.svg",
-        rating: "4.9",
-        downloads: "4.2M",
-        description: "Code completion, diagnostics and navigation for Rust projects.",
-        version: "0.4.2",
-        guide: &guide::RUST,
-        previous: None,
-    },
-    Listing {
-        id: "donjayamanne.githistory",
-        name: "Git History",
-        subtitle: "View file history and compare revisions",
-        publisher: "Don Jayamanne",
-        verified: false,
-        icon: "extension-git.svg",
-        rating: "4.5",
-        downloads: "12M",
-        description: "Compare commits, follow renames and explore the history of a line.",
-        version: "0.6.21",
-        guide: &guide::GIT,
-        previous: Some("0.6.20"),
-    },
-    Listing {
-        id: "forge.markdown-preview",
-        name: "Markdown Preview",
-        subtitle: "Preview documents as you write",
-        publisher: "Forge",
-        verified: true,
-        icon: "extension-markdown.svg",
-        rating: "4.8",
-        downloads: "86K",
-        description: "View formatted Markdown beside your source as you edit.",
-        version: "1.3.0",
-        guide: &guide::MARKDOWN,
-        previous: None,
-    },
-    Listing {
-        id: "forge.workspace-metrics",
-        name: "Workspace Metrics",
-        subtitle: "Track memory use and build times",
-        publisher: "Forge",
-        verified: true,
-        icon: "extension-metrics.svg",
-        rating: "4.6",
-        downloads: "38K",
-        description: "Explore build times and memory usage across workspace sessions.",
-        version: "1.0.4",
-        guide: &guide::METRICS,
-        previous: None,
-    },
-    Listing {
-        id: "esbenp.prettier-vscode",
-        name: "Prettier",
-        subtitle: "Format JavaScript, CSS and HTML",
-        publisher: "Prettier",
-        verified: false,
-        icon: "extension-prettier.svg",
-        rating: "4.8",
-        downloads: "54M",
-        description: "Apply a consistent format to JavaScript, CSS, HTML and Markdown.",
-        version: "11.0.0",
-        guide: &guide::PRETTIER,
-        previous: None,
-    },
-    Listing {
-        id: "github.vscode-pull-request-github",
-        name: "GitHub Pull Requests",
-        subtitle: "Review and manage pull requests",
-        publisher: "GitHub",
-        verified: true,
-        icon: "extension-pull-requests.svg",
-        rating: "4.6",
-        downloads: "8.9M",
-        description: "Browse pull requests and discuss changes alongside the code.",
-        version: "0.100.0",
-        guide: &guide::PULLS,
-        previous: None,
-    },
-    Listing {
-        id: "ms-azuretools.vscode-docker",
-        name: "Docker",
-        subtitle: "Manage containers and images",
-        publisher: "Microsoft",
-        verified: true,
-        icon: "extension-docker.svg",
-        rating: "4.7",
-        downloads: "39M",
-        description: "Inspect containers, images and volumes from your workspace.",
-        version: "1.29.2",
-        guide: &guide::DOCKER,
-        previous: None,
-    },
-];
+//! The worker prepares the search index once per immutable registry snapshot.
+//! Only IDs survive a refresh. Positions can change when an entry is retired.
+use forge_extensions::{Entry, Listing, Registry, bundled_catalog};
+use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
     Installed,
     Updates,
-    Recommended,
+    Available,
 }
 
 impl Group {
-    pub const ALL: [Self; 3] = [Self::Installed, Self::Updates, Self::Recommended];
+    pub const ALL: [Self; 3] = [Self::Installed, Self::Updates, Self::Available];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Installed => "Installed",
             Self::Updates => "Updates",
-            Self::Recommended => "Recommended",
+            Self::Available => "Available",
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Filter {
     #[default]
     All,
     Group(Group),
     Enabled,
     Disabled,
+    Snippets,
+    Templates,
+    Prompts,
 }
 
 impl Filter {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::All,
         Self::Group(Group::Installed),
         Self::Enabled,
         Self::Disabled,
         Self::Group(Group::Updates),
-        Self::Group(Group::Recommended),
+        Self::Group(Group::Available),
+        Self::Snippets,
+        Self::Templates,
+        Self::Prompts,
     ];
 
     pub fn label(self) -> &'static str {
@@ -162,14 +53,21 @@ impl Filter {
             Self::Group(group) => group.label(),
             Self::Enabled => "Enabled",
             Self::Disabled => "Disabled",
+            Self::Snippets => "Code snippets",
+            Self::Templates => "File templates",
+            Self::Prompts => "Assistant prompts",
         }
     }
 
-    fn shows(self, group: Group) -> bool {
+    fn matches(self, group: Group, item: &Item) -> bool {
         match self {
             Self::All => true,
             Self::Group(g) => group == g,
-            Self::Enabled | Self::Disabled => group == Group::Installed,
+            Self::Enabled => group == Group::Installed && item.enabled,
+            Self::Disabled => group == Group::Installed && !item.enabled,
+            Self::Snippets => item.counts[0] > 0,
+            Self::Templates => item.counts[1] > 0,
+            Self::Prompts => item.counts[2] > 0,
         }
     }
 }
@@ -181,68 +79,294 @@ pub(super) enum Row {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Install {
-    pub enabled: bool,
-    pub current: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
     Install,
-    Toggle,
+    Repair,
     Update,
+    Enable,
+    Disable,
     Uninstall,
 }
 
+impl Change {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Install => "Install",
+            Self::Repair => "Repair",
+            Self::Update => "Update",
+            Self::Enable => "Enable",
+            Self::Disable => "Disable",
+            Self::Uninstall => "Uninstall",
+        }
+    }
+
+    pub fn downloads(self) -> bool {
+        matches!(self, Self::Install | Self::Repair | Self::Update)
+    }
+}
+
+pub(super) struct Item {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub summary: String,
+    pub installed: bool,
+    pub enabled: bool,
+    pub damaged: bool,
+    pub retired: bool,
+    pub changes: Vec<Change>,
+    counts: [usize; 3],
+    search: String,
+}
+
+impl Item {
+    fn new(id: &str, listing: Option<&Listing>, entry: Option<&Entry>, unreadable: bool) -> Self {
+        let pin = entry.and_then(Entry::installed);
+        let installed = pin.is_some() || unreadable;
+        let damaged = unreadable || entry.is_some_and(Entry::damaged);
+        let enabled = entry.is_some_and(Entry::enabled);
+        let mut changes = Vec::new();
+        if entry.is_some_and(Entry::can_install) {
+            changes.push(if entry.is_some_and(Entry::update_available) {
+                Change::Update
+            } else if damaged {
+                Change::Repair
+            } else {
+                Change::Install
+            });
+        }
+        if !damaged && pin.is_some_and(Listing::compatible) {
+            changes.push(if enabled {
+                Change::Disable
+            } else {
+                Change::Enable
+            });
+        }
+        if installed {
+            changes.push(Change::Uninstall);
+        }
+
+        let mut search = id.to_string();
+        let counts = listing.map_or([0; 3], |l| {
+            let m = &l.metadata;
+            let _ = write!(
+                search,
+                "\n{}\n{}\n{}\n{}",
+                m.name, m.category, m.author, m.description
+            );
+            for s in &l.snippets {
+                let _ = write!(search, "\nsnippet {} {} {}", s.title, s.language, s.prefix);
+            }
+            for t in &l.templates {
+                let _ = write!(search, "\ntemplate {} {}", t.title, t.name);
+            }
+            for p in &l.prompts {
+                let _ = write!(search, "\nprompt {p}");
+            }
+            [l.snippets.len(), l.templates.len(), l.prompts.len()]
+        });
+        let summary = counts
+            .into_iter()
+            .zip(["snippet", "template", "prompt"])
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, kind)| format!("{n} {kind}{}", if n == 1 { "" } else { "s" }))
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        Self {
+            id: id.to_owned(),
+            name: listing.map_or_else(|| id.to_owned(), |l| l.metadata.name.clone()),
+            category: listing.map_or_else(|| "Unknown".into(), |l| l.metadata.category.clone()),
+            summary,
+            installed,
+            enabled,
+            damaged,
+            retired: installed && entry.and_then(Entry::latest).is_none(),
+            changes,
+            counts,
+            search: search.to_lowercase(),
+        }
+    }
+
+    pub fn group(&self) -> Group {
+        if self.installed {
+            Group::Installed
+        } else {
+            Group::Available
+        }
+    }
+
+    pub fn download(&self) -> Option<Change> {
+        self.changes.first().copied().filter(|c| c.downloads())
+    }
+
+    pub fn primary(&self, change: Change) -> bool {
+        self.changes.first() == Some(&change) && (change.downloads() || change == Change::Enable)
+    }
+
+    pub fn status(&self) -> &'static str {
+        if self.damaged {
+            "Damaged"
+        } else if self.enabled {
+            "Enabled"
+        } else if self.installed {
+            "Disabled"
+        } else {
+            "Available"
+        }
+    }
+}
+
+pub(super) struct Snapshot {
+    pub registry: Option<Registry>,
+    pub items: Vec<Item>,
+}
+
+impl Snapshot {
+    pub fn from_registry(registry: Registry) -> Self {
+        let mut items: Vec<_> = registry
+            .entries()
+            .iter()
+            .map(|e| {
+                Item::new(
+                    e.id(),
+                    Some(e.installed().unwrap_or_else(|| e.listing())),
+                    Some(e),
+                    registry.unreadable().iter().any(|id| id == e.id()),
+                )
+            })
+            .collect();
+        for id in registry.unreadable() {
+            if registry.entry(id).is_none() {
+                items.push(Item::new(id, None, None, true));
+            }
+        }
+        Self {
+            registry: Some(registry),
+            items,
+        }
+    }
+
+    fn bundled() -> Self {
+        Self {
+            registry: None,
+            items: bundled_catalog()
+                .iter()
+                .map(|l| Item::new(&l.metadata.id, Some(l), None, false))
+                .collect(),
+        }
+    }
+
+    pub fn entry(&self, i: usize) -> Option<&Entry> {
+        self.registry.as_ref()?.entries().get(i)
+    }
+
+    // Show what is installed until an update succeeds. Never use new catalog
+    // indices or titles to address a contribution in an older package.
+    pub fn listing(&self, i: usize) -> Option<&Listing> {
+        if self.registry.is_none() {
+            return bundled_catalog().get(i);
+        }
+        let entry = self.entry(i)?;
+        Some(entry.installed().unwrap_or_else(|| entry.listing()))
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|item| item.id == id)
+    }
+}
+
 pub(super) struct Catalog {
-    pub installed: [Option<Install>; LISTINGS.len()],
+    pub snapshot: Snapshot,
     pub expanded: [bool; 3],
+    pub rows: Vec<Row>,
+    pub revision: u64,
     pub filter: Filter,
     pub query: String,
     pub group: Group,
-    // A package can appear twice, under both Installed and Updates.
-    // Track the clicked group separately so there is only one selection.
-    history: Vec<usize>,
+    selected: usize,
+    history: Vec<String>,
     position: usize,
 }
 
 impl Default for Catalog {
     fn default() -> Self {
-        Self {
-            installed: std::array::from_fn(|i| {
-                (i < 4).then_some(Install {
-                    enabled: true,
-                    current: LISTINGS[i].previous.is_none(),
-                })
-            }),
-            expanded: [true, false, true],
+        let snapshot = Snapshot::bundled();
+        let mut this = Self {
+            history: vec![snapshot.items[0].id.clone()],
+            snapshot,
+            expanded: [true; 3],
+            rows: vec![],
+            revision: 0,
             filter: Filter::All,
             query: String::new(),
-            group: Group::Installed,
-            history: vec![0],
+            group: Group::Available,
+            selected: 0,
             position: 0,
-        }
+        };
+        this.rebuild();
+        this
     }
 }
 
 impl Catalog {
-    pub fn restore(&mut self, id: &str) {
-        self.history = vec![LISTINGS.iter().position(|item| item.id == id).unwrap_or(0)];
-        self.position = 0;
-        self.reveal();
+    pub fn selected(&self) -> usize {
+        self.selected
     }
 
-    pub fn version(&self, i: usize) -> &'static str {
-        let item = LISTINGS[i];
-        if self.installed[i].is_some_and(|state| !state.current) {
-            item.previous.unwrap_or(item.version)
+    pub fn item(&self) -> &Item {
+        &self.snapshot.items[self.selected]
+    }
+
+    pub fn listing(&self) -> Option<&Listing> {
+        self.snapshot.listing(self.selected)
+    }
+
+    pub fn entry(&self) -> Option<&Entry> {
+        self.snapshot.entry(self.selected)
+    }
+
+    pub fn replace(&mut self, snapshot: Snapshot) {
+        let had_results = !self.rows.is_empty();
+        let current = &self.history[self.position];
+        let selection = snapshot.index(current);
+        let before = self.history[..self.position]
+            .iter()
+            .filter(|id| snapshot.index(id).is_some())
+            .count();
+        self.history.retain(|id| snapshot.index(id).is_some());
+        self.snapshot = snapshot;
+        if let Some(index) = selection {
+            self.position = before;
+            self.selected = index;
+        } else if self.history.is_empty() {
+            self.restore("");
+            return;
         } else {
-            item.version
+            self.position = before.min(self.history.len() - 1);
+            self.selected = self.snapshot.index(&self.history[self.position]).unwrap();
+        }
+        self.rebuild();
+        if (had_results || !self.rows.is_empty())
+            && !self.rows.contains(&Row::Item(self.group, self.selected))
+        {
+            self.reveal();
+        } else if self.rows.is_empty() {
+            self.group = self.item().group();
         }
     }
 
-    pub fn selected(&self) -> usize {
-        self.history[self.position]
+    pub fn restore(&mut self, id: &str) {
+        self.selected = self
+            .snapshot
+            .index(id)
+            .or_else(|| self.snapshot.items.iter().position(|item| item.installed))
+            .unwrap_or(0);
+        self.history = vec![self.item().id.clone()];
+        self.position = 0;
+        self.filter = Filter::All;
+        self.query.clear();
+        self.expanded.fill(true);
+        self.reveal();
     }
 
     pub fn can_navigate(&self, back: bool) -> bool {
@@ -260,17 +384,19 @@ impl Catalog {
             } else {
                 self.position += 1
             }
+            self.selected = self.snapshot.index(&self.history[self.position]).unwrap();
             self.reveal();
         }
     }
 
     pub fn select(&mut self, group: Group, i: usize) {
         self.group = group;
-        if i == self.selected() {
+        if i == self.selected {
             return;
         }
+        self.selected = i;
         self.history.truncate(self.position + 1);
-        self.history.push(i);
+        self.history.push(self.item().id.clone());
         if self.history.len() > 100 {
             self.history.remove(0);
         }
@@ -281,187 +407,161 @@ impl Catalog {
         self.filter != Filter::All || !self.query.trim().is_empty()
     }
 
-    pub fn matches(&self, group: Group, i: usize) -> bool {
-        if !self.filter.shows(group) {
-            return false;
-        }
-        let present = match (group, self.installed[i]) {
-            (Group::Installed, Some(state)) => match self.filter {
-                Filter::Enabled => state.enabled,
-                Filter::Disabled => !state.enabled,
-                _ => true,
-            },
-            (Group::Updates, Some(state)) => !state.current,
-            (Group::Recommended, None) => true,
-            _ => false,
-        };
-        if !present || self.query.trim().is_empty() {
-            return present;
-        }
-        let item = LISTINGS[i];
-        self.query.split_whitespace().all(|term| {
-            [
-                item.name,
-                item.id,
-                item.publisher,
-                item.subtitle,
-                item.description,
-            ]
-            .iter()
-            .any(|s| s.to_ascii_lowercase().contains(&term.to_ascii_lowercase()))
-        })
-    }
-
-    pub fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![];
-        for group in Group::ALL {
-            let matches: Vec<_> = (0..LISTINGS.len())
-                .filter(|&i| self.matches(group, i))
-                .collect();
-            if matches.is_empty() && self.filtered() {
+    pub fn rebuild(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.rows.clear();
+        let query = self.query.to_lowercase();
+        let mut groups: [Vec<usize>; 3] = Default::default();
+        for (i, item) in self.snapshot.items.iter().enumerate() {
+            if !query
+                .split_whitespace()
+                .all(|term| item.search.contains(term))
+            {
                 continue;
             }
-            rows.push(Row::Heading(group, matches.len()));
-            if self.expanded[group as usize] {
-                rows.extend(matches.into_iter().map(|i| Row::Item(group, i)));
+            let group = item.group();
+            if self.filter.matches(group, item) {
+                groups[group as usize].push(i);
+            }
+            if item.download() == Some(Change::Update) && self.filter.matches(Group::Updates, item)
+            {
+                groups[Group::Updates as usize].push(i);
             }
         }
-        rows
+        for (group, matches) in Group::ALL.into_iter().zip(groups) {
+            if matches.is_empty() {
+                continue;
+            }
+            self.rows.push(Row::Heading(group, matches.len()));
+            if self.expanded[group as usize] {
+                self.rows
+                    .extend(matches.into_iter().map(|i| Row::Item(group, i)));
+            }
+        }
     }
 
     pub fn refine(&mut self, filter: Filter, query: String) {
         self.filter = filter;
         self.query = query;
-        self.expanded = [true, self.filter == Filter::Group(Group::Updates), true];
-        if self.matches(self.group, self.selected()) && self.expanded[self.group as usize] {
+        self.expanded.fill(true);
+        self.rebuild();
+        if self.rows.contains(&Row::Item(self.group, self.selected)) {
             return;
         }
-        let rows = self.rows();
-        if let Some((group, index)) = rows.iter().find_map(|row| match row {
-            Row::Item(group, index) => Some((*group, *index)),
-            _ => None,
-        }) {
-            self.select(group, index);
+        if let Some(&Row::Item(group, i)) =
+            self.rows.iter().find(|row| matches!(row, Row::Item(..)))
+        {
+            self.select(group, i);
         }
     }
 
-    // Returning to an older item or moving it between groups should never
-    // leave the active selection hidden by a previous filter.
     pub fn reveal(&mut self) {
-        let i = self.selected();
-        self.group = if self.installed[i].is_none() {
-            Group::Recommended
-        } else if self.matches(Group::Updates, i) && self.filter == Filter::Group(Group::Updates) {
-            Group::Updates
-        } else {
-            Group::Installed
-        };
-        if !self.matches(self.group, i) {
+        self.group = self.item().group();
+        if !self.filter.matches(self.group, self.item())
+            || !self
+                .query
+                .to_lowercase()
+                .split_whitespace()
+                .all(|term| self.item().search.contains(term))
+        {
             self.filter = Filter::All;
             self.query.clear();
         }
         self.expanded[self.group as usize] = true;
-    }
-
-    pub fn change(&mut self, i: usize, action: Change) {
-        let state = &mut self.installed[i];
-        match (action, *state) {
-            (Change::Install, None) => {
-                *state = Some(Install {
-                    enabled: true,
-                    current: true,
-                })
-            }
-            (Change::Toggle, Some(old)) => {
-                *state = Some(Install {
-                    enabled: !old.enabled,
-                    ..old
-                })
-            }
-            (Change::Update, Some(old)) => {
-                *state = Some(Install {
-                    current: true,
-                    ..old
-                })
-            }
-            (Change::Uninstall, Some(_)) => *state = None,
-            _ => return,
-        }
-        self.select(self.group, i);
-        self.reveal();
+        self.rebuild();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Group::*;
 
     #[test]
-    fn package_groups_share_one_install_state() {
-        let mut model = Catalog::default();
-        let rows = model.rows();
-        assert_eq!(rows.len(), 10);
-        for (g, n) in [(Installed, 4), (Updates, 1), (Recommended, 3)] {
-            assert!(rows.contains(&Row::Heading(g, n)));
-        }
-        assert!(!rows.contains(&Row::Item(Updates, 1)));
-        model.refine(Filter::Group(Updates), String::new());
-        assert_eq!(
-            model.rows(),
-            [Row::Heading(Updates, 1), Row::Item(Updates, 1)]
+    fn search_intersects_contribution_filters_and_searches_real_prefixes_and_files() {
+        let mut catalog = Catalog::default();
+        assert!(
+            catalog
+                .snapshot
+                .items
+                .iter()
+                .all(|item| item.changes.is_empty())
         );
-        model.change(1, Change::Toggle);
-        model.change(1, Change::Update);
-        assert_eq!(
-            model.installed[1],
-            Some(Install {
-                enabled: false,
-                current: true
-            })
-        );
-        assert!(model.rows().contains(&Row::Heading(Updates, 0)));
-        assert_eq!(model.group, Installed);
-        model.refine(Filter::Disabled, String::new());
-        assert_eq!(
-            model.rows(),
-            [Row::Heading(Installed, 1), Row::Item(Installed, 1)]
-        );
+        catalog.refine(Filter::Snippets, "  RUST  rsfreq ".into());
+        assert_eq!(catalog.item().id, "forge.rust-tools");
+        assert_eq!(catalog.rows[0], Row::Heading(Group::Available, 1));
+        catalog.refine(Filter::Templates, "decision.md".into());
+        assert_eq!(catalog.item().id, "forge.markdown-team");
+        catalog.refine(Filter::Prompts, "design regression".into());
+        assert_eq!(catalog.item().id, "forge.review-lab");
+        catalog.refine(Filter::Snippets, "forge.review-lab".into());
+        assert!(catalog.rows.is_empty());
+        catalog.refine(Filter::Enabled, "🦀".into());
+        assert!(catalog.rows.is_empty());
     }
 
     #[test]
-    fn search_intersects_group_filters_and_matches_multiple_fields() {
-        let mut model = Catalog::default();
-        model.refine(Filter::All, "  IMAGES microsoft  ".into());
-        assert_eq!(model.selected(), 6);
-        assert_eq!(
-            model.rows(),
-            [Row::Heading(Recommended, 1), Row::Item(Recommended, 6)]
-        );
-        model.refine(Filter::Enabled, "microsoft".into());
-        assert!(model.rows().is_empty());
-        model.refine(Filter::All, LISTINGS[0].id.to_string());
-        assert_eq!(model.selected(), 0);
-        model.refine(Filter::Enabled, "🦀".into());
-        assert!(model.rows().is_empty());
+    fn refresh_reconciles_history_by_id_and_handles_retired_and_reordered_entries() {
+        let mut catalog = Catalog::default();
+        let first = catalog.item().id.clone();
+        catalog.refine(Filter::All, "rsfreq".into());
+        catalog.refine(Filter::All, "mdtrade".into());
+        let mut next = Snapshot::bundled();
+        next.items.reverse();
+        catalog.replace(next);
+        assert_eq!(catalog.item().id, "forge.markdown-team");
+        catalog.navigate(true);
+        assert_eq!(catalog.item().id, "forge.rust-tools");
+        assert!(!catalog.filtered());
+        let mut next = Snapshot::bundled();
+        next.items.retain(|i| i.id != "forge.rust-tools");
+        catalog.replace(next);
+        assert_eq!(catalog.item().id, "forge.markdown-team");
+        catalog.navigate(true);
+        assert_eq!(catalog.item().id, first);
+        catalog.refine(Filter::Templates, "review.md".into());
+        assert!(!catalog.can_navigate(false));
     }
 
     #[test]
-    fn moving_between_groups_reveals_the_selection_and_preserves_history() {
-        let mut model = Catalog::default();
-        model.refine(Filter::Group(Recommended), "docker".into());
-        model.change(6, Change::Install);
-        assert_eq!(model.group, Installed);
-        assert!(model.rows().contains(&Row::Item(Installed, 6)));
-        model.change(6, Change::Uninstall);
-        assert_eq!(model.group, Recommended);
-        assert_eq!(model.selected(), 6);
-        model.navigate(true);
-        assert_eq!(model.selected(), 0);
-        model.navigate(false);
-        assert_eq!(model.selected(), 6);
-        model.navigate(true);
-        model.select(Installed, 2);
-        assert!(!model.can_navigate(false));
+    fn disabled_updates_are_one_pin_and_can_leave_the_only_matching_filter() {
+        let mut catalog = Catalog::default();
+        let mut snapshot = Snapshot::bundled();
+        let index = snapshot.index("forge.rust-tools").unwrap();
+        let item = &mut snapshot.items[index];
+        item.installed = true;
+        item.changes = vec![Change::Update, Change::Enable, Change::Uninstall];
+        catalog.replace(snapshot);
+        catalog.refine(Filter::Disabled, "rsfreq".into());
+        assert_eq!(
+            catalog.rows,
+            [
+                Row::Heading(Group::Installed, 1),
+                Row::Item(Group::Installed, index)
+            ]
+        );
+        catalog.refine(Filter::Group(Group::Updates), "rust".into());
+        assert_eq!(catalog.group, Group::Updates);
+        let mut next = Snapshot::bundled();
+        next.items[index].installed = true;
+        next.items[index].changes = vec![Change::Enable, Change::Uninstall];
+        catalog.replace(next);
+        assert_eq!(catalog.group, Group::Installed);
+        assert!(catalog.rows.contains(&Row::Item(Group::Installed, index)));
+        assert_eq!(catalog.item().changes[0], Change::Enable);
+    }
+
+    #[test]
+    fn read_only_catalog_never_claims_an_install_and_an_orphaned_bad_pin_can_be_removed() {
+        let bad = Item::new("old.unreadable", None, None, true);
+        assert!(bad.damaged && bad.retired && !bad.enabled);
+        assert_eq!(bad.changes, [Change::Uninstall]);
+        let temp = tempfile::tempdir().unwrap();
+        let registry = Registry::open(temp.path()).unwrap();
+        let mut catalog = Catalog::default();
+        assert!(catalog.item().changes.is_empty());
+        catalog.replace(Snapshot::from_registry(registry));
+        assert_eq!(catalog.item().changes, [Change::Install]);
+        assert_eq!(catalog.group, Group::Available);
+        assert!(temp.path().read_dir().unwrap().next().is_none());
     }
 }

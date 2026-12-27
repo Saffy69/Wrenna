@@ -1,30 +1,73 @@
 use super::*;
-use gpui::{AssetSource, DevicePixels, RenderImage, SvgSize};
-use std::{cell::RefCell, collections::HashMap};
+use forge_extensions::CatalogSource;
+use gpui_component::{VirtualListScrollHandle, v_virtual_list};
+use std::rc::Rc;
 
-/// GPUI's default path loader rasterizes at the intrinsic size. Use the
-/// destination pixel grid for these small, full-color drawings instead.
-#[derive(Default)]
-pub(super) struct ArtworkCache {
-    pub scale: f32,
-    images: RefCell<HashMap<(&'static str, i32), Arc<RenderImage>>>,
+/// Measure only when groups or typography change. GPUI materializes just the
+/// visible rows, even for a full 256-package catalog plus retired pins.
+pub(super) struct List {
+    pub handle: VirtualListScrollHandle,
+    sizes: Rc<Vec<gpui::Size<Pixels>>>,
+    measured: (u64, Pixels, Pixels),
 }
 
-impl ArtworkCache {
-    pub(super) fn icon(&self, path: &'static str, size: Pixels, cx: &App) -> gpui::Img {
-        let pixels = (f32::from(size) * self.scale).round() as i32;
-        let mut images = self.images.borrow_mut();
-        let image = images.entry((path, pixels)).or_insert_with(|| {
-            let renderer = cx.svg_renderer();
-            let bytes = Artwork.load(path).unwrap().expect("bundled extension icon");
-            let svg = renderer.parse_svg(&bytes).expect("valid extension icon");
-            let edge = DevicePixels(pixels);
-            renderer
-                .render_parsed(&svg, SvgSize::ExactSize(gpui::size(edge, edge)))
-                .expect("valid extension icon size")
-        });
-        img(image.clone()).size(size.round()).flex_none()
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            handle: VirtualListScrollHandle::new(),
+            sizes: Default::default(),
+            measured: Default::default(),
+        }
     }
+}
+
+impl List {
+    pub fn prepare(&mut self, u: &Ui, catalog: &Catalog) {
+        let heading = u.p(38. * u.type_scale);
+        let item = u.p(72. * u.type_scale.max(1.));
+        let key = (catalog.revision, heading, item);
+        if key != self.measured {
+            self.measured = key;
+            self.sizes = Rc::new(
+                catalog
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let height = if matches!(row, Row::Heading(..)) {
+                            heading
+                        } else {
+                            item
+                        };
+                        gpui::size(px(0.), height)
+                    })
+                    .collect(),
+            );
+        }
+    }
+}
+
+/// Category is plain data. Never use it as an asset path.
+pub(super) fn badge(u: &Ui, category: &str, size: f32) -> Div {
+    let (icon, ink) = match category {
+        "Rust" => ("rust", u.color(0xffb585, 0xb44d15)),
+        "CSS" => ("css", u.color(0xccabff, 0x7042ba)),
+        "Go" => ("go", u.color(0x76d9ed, 0x09798e)),
+        "JavaScript" => ("javascript", u.color(0xffd669, 0x966400)),
+        "Markdown" => ("markdown", u.color(0x9abefa, 0x345eaa)),
+        "Python" => ("python", u.color(0x81c9ff, 0x226398)),
+        "TypeScript" => ("typescript", u.color(0x80b5ff, 0x215dbc)),
+        "Review" => ("checked", u.color(0x73dcb5, 0x087554)),
+        _ => ("extensions", u.active()),
+    };
+    row()
+        .flex_none()
+        .size(u.p(size))
+        .justify_center()
+        .rounded(u.p(size * 0.235))
+        .bg(ink.opacity(if u.light() { 0.105 } else { 0.14 }))
+        .border_1()
+        .border_color(ink.opacity(0.12))
+        .child(u.mark(icon, size * 0.60, ink))
 }
 
 #[derive(Clone, Copy)]
@@ -65,16 +108,10 @@ pub(super) fn chip(
         .border_1()
         .border_color(u.text_muted.opacity(if u.light() { 0.27 } else { 0.28 }))
         .bg(u.bg_elevated)
-        .when(u.light(), |d| d.shadow_sm())
         .child(
             u.label(label, if small { 12. } else { 13. }, u.text_primary)
                 .font_weight(FontWeight::MEDIUM),
         )
-}
-
-pub(super) fn star(u: &Ui, size: f32) -> gpui::Svg {
-    u.icon("rating", size)
-        .text_color(u.color(0xffba37, 0xe7980b))
 }
 
 impl ForgeShell {
@@ -217,7 +254,7 @@ impl ForgeShell {
         row()
             .flex_none()
             .mx(u.p(19.))
-            .mb(u.p(19.))
+            .mb(u.p(14.))
             .h(u.p(35. * u.type_scale))
             .rounded(u.p(9.))
             .bg(u.bg_elevated)
@@ -286,26 +323,9 @@ impl ForgeShell {
     fn extension_catalog(&self, u: &Ui, width: f32, cx: &mut Context<Self>) -> Div {
         let ext = &self.ui.extensions;
         let model = &ext.catalog;
-        let rows = model.rows();
-        let mut list = col()
-            .id("extension-list")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&ext.list);
-        for (index, &row) in rows.iter().enumerate() {
-            list = match row {
-                Row::Heading(g, count) => list.child(self.extension_heading(u, g, count, cx)),
-                Row::Item(g, i) => {
-                    let end = matches!(rows.get(index + 1), Some(Row::Heading(..)));
-                    list.child(
-                        self.extension_item(u, width, g, i, cx)
-                            .when(end, |d| d.mb(u.p(-6.))),
-                    )
-                }
-            };
-        }
-        if rows.is_empty() {
-            list = list.child(
+        let mut area = div().relative().flex_1().min_h_0().overflow_hidden();
+        if model.rows.is_empty() {
+            area = area.child(
                 col()
                     .items_center()
                     .mt(u.p(45.))
@@ -323,7 +343,50 @@ impl ForgeShell {
                             .child(u.label("Show all extensions", 13., u.active())),
                     ),
             );
+        } else {
+            let style = u.clone();
+            let list = v_virtual_list(
+                cx.entity(),
+                "extension-list",
+                ext.list.sizes.clone(),
+                move |shell, range, _, cx| {
+                    range
+                        .filter_map(|i| {
+                            Some(match *shell.ui.extensions.catalog.rows.get(i)? {
+                                Row::Heading(group, n) => div()
+                                    .w_full()
+                                    .child(shell.extension_heading(&style, group, n, cx)),
+                                Row::Item(group, i) => {
+                                    shell.extension_item(&style, width, group, i, cx)
+                                }
+                            })
+                        })
+                        .collect()
+                },
+            )
+            .track_scroll(&ext.list.handle)
+            .size_full();
+            area = area
+                .child(list)
+                .child(Scrollbar::vertical(&ext.list.handle));
         }
+        let source = match ext.registry() {
+            Some(r) => {
+                let label = match r.source() {
+                    CatalogSource::Bundled => "Bundled",
+                    CatalogSource::Cached => "GitHub cache",
+                    CatalogSource::InvalidCache => "Invalid cache",
+                };
+                format!("{label}  ·  r{}", r.revision())
+            }
+            None if ext.worker.idle() => "Bundled · read only".into(),
+            None => "Loading profile…".into(),
+        };
+        let (button, tip) = if ext.registry().is_some() {
+            (Action::Refresh, "Refresh from GitHub  ·  Ctrl R")
+        } else {
+            (Action::Reload, "Reload local profile  ·  Ctrl R")
+        };
         col()
             .flex_none()
             .w(u.p(width))
@@ -344,19 +407,21 @@ impl ForgeShell {
                                 .font_weight(FontWeight::SEMIBOLD),
                         ),
                     )
-                    .child(
-                        u.button("extension-reset", "refresh", cx, |s, _| {
-                            s.ui.extensions.clear()
-                        })
-                        .aria_label("Reset catalog view")
-                        .tooltip(u.hint("Show all extensions and reset groups")),
-                    )
+                    .when(ext.worker.idle(), |d| {
+                        d.child(
+                            u.button("extension-refresh", "refresh", cx, move |s, cx| {
+                                s.extension_action(button, cx)
+                            })
+                            .aria_label(tip)
+                            .tooltip(u.hint(tip)),
+                        )
+                    })
                     .child(
                         u.button("extension-options", "more", cx, |s, _| {
                             s.ui.extensions.show_menu(Menu::Catalog)
                         })
                         .aria_label("Catalog actions")
-                        .tooltip(u.hint("Catalog actions")),
+                        .tooltip(u.hint("Catalog actions  ·  Alt M")),
                     )
                     .child(self.sidebar_toggle(u, cx)),
             )
@@ -378,14 +443,37 @@ impl ForgeShell {
                     ),
                 )
             })
+            .child(area)
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(list)
-                    .child(Scrollbar::vertical(&ext.list)),
+                row()
+                    .flex_none()
+                    .h(u.p(48. * u.type_scale))
+                    .gap(u.p(8.))
+                    .border_t_1()
+                    .border_color(u.border_subtle)
+                    .px(u.p(19.))
+                    .child(u.mark("package", 16., u.text_muted))
+                    .child(
+                        u.sub(source.clone())
+                            .id("catalog-source")
+                            .tooltip(u.hint(source)),
+                    )
+                    .child(space())
+                    .child(
+                        u.hit("extension-contribute", cx, |s, cx| {
+                            s.extension_action(Action::Contribute, cx)
+                        })
+                        .aria_label("Contribute an extension")
+                        .tooltip(u.hint("Read the contribution guide on GitHub"))
+                        .gap(u.p(4.))
+                        .py(u.p(6.))
+                        .flex_none()
+                        .child(
+                            u.label("Contribute", 12.5, u.active())
+                                .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(u.mark("arrow-out", 13., u.active())),
+                    ),
             )
     }
 
@@ -405,10 +493,12 @@ impl ForgeShell {
         })
         .flex_none()
         .rounded_none()
-        .h(u.p(if open && group == Group::Recommended {
-            35.
+        .w_full()
+        .h(u.p(38. * u.type_scale))
+        .tooltip(u.hint(if open {
+            "Collapse group"
         } else {
-            40.
+            "Expand group"
         }))
         .pl(u.p(20.))
         .pr(u.p(23.))
@@ -456,121 +546,100 @@ impl ForgeShell {
         i: usize,
         cx: &mut Context<Self>,
     ) -> Div {
-        let model = &self.ui.extensions.catalog;
-        let listing = LISTINGS[i];
+        let ext = &self.ui.extensions;
+        let model = &ext.catalog;
+        let item = &model.snapshot.items[i];
         let active = model.group == group && model.selected() == i;
-        let available = group != Group::Installed;
-        let compact = width < 355. * u.type_scale;
-        let disabled = model.installed[i].is_some_and(|s| !s.enabled);
-        let id = format!("extension-{}-{i}", group.label());
-        let action = if available {
-            let (label, change) = if group == Group::Updates {
-                ("Update", Change::Update)
-            } else {
-                ("Install", Change::Install)
-            };
-            let tip = format!("{label} {} in the local preview", listing.name);
-            chip(
-                u,
-                u.hit(format!("{id}-action"), cx, move |s, cx| {
-                    s.change_extension(i, change, cx)
-                }),
-                label,
-                true,
-            )
-            .aria_label(tip.clone())
-            .tooltip(u.hint(tip))
-            .min_w(u.p(60.))
+        let compact = width < 336. * u.type_scale;
+        let id = format!("extension-{}-{}", group.label(), item.id);
+        let info = if compact && item.installed && item.download().is_some() {
+            item.status().into()
+        } else if item.installed {
+            format!("{}  ·  {}", item.category, item.status())
+        } else if let Some(listing) = model.snapshot.listing(i) {
+            format!("{}  ·  v{}", item.category, listing.metadata.version)
         } else {
-            let tip = format!("Manage {}", listing.name);
-            u.hit(format!("{id}-manage"), cx, move |s, _| {
-                s.ui.extensions.select(group, i);
-                s.ui.extensions.show_menu(Menu::Manage);
-            })
-            .aria_label(tip.clone())
-            .tooltip(u.hint(tip))
-            .flex_none()
-            .size(u.p(26.))
-            .justify_center()
-            .child(u.mark("settings", 16., u.text_secondary))
+            item.category.clone()
         };
-        let line = u.p(21. * u.type_scale);
-        let content = col()
+        let tip = format!("{}  ·  {}\n{}", item.name, item.id, item.summary);
+        let mut second = row()
+            .min_w_0()
+            .w_full()
+            .h(u.p(26. * u.type_scale))
+            .gap(u.p(6.))
+            .when(item.installed, |d| {
+                d.child(u.dot(
+                    6.,
+                    if item.damaged {
+                        u.status_error
+                    } else if item.enabled {
+                        u.status_success
+                    } else {
+                        u.text_muted
+                    },
+                ))
+            })
+            .child(u.label(info, 12.5, u.text_secondary))
+            .child(space());
+        if ext.worker.idle()
+            && let Some(change) = item.download()
+        {
+            let tip = format!("{} {} from GitHub", change.label(), item.name);
+            second = second.child(
+                chip(
+                    u,
+                    u.hit(format!("{id}-action"), cx, move |s, cx| {
+                        s.ui.extensions.select(group, i);
+                        s.extension_action(Action::Change(change), cx);
+                    }),
+                    change.label(),
+                    true,
+                )
+                .aria_label(tip.clone())
+                .tooltip(u.hint(tip))
+                .min_w(u.p(58.)),
+            );
+        } else if item.installed {
+            let tip = format!("Manage {}", item.name);
+            second = second.child(
+                u.hit(format!("{id}-manage"), cx, move |s, _| {
+                    s.ui.extensions.select(group, i);
+                    s.ui.extensions.show_menu(Menu::Manage);
+                })
+                .aria_label(tip.clone())
+                .tooltip(u.hint(tip))
+                .size(u.p(26.))
+                .justify_center()
+                .flex_none()
+                .child(u.mark("settings", 16., u.text_secondary)),
+            );
+        }
+        let height = 72. * u.type_scale.max(1.);
+        let pad = if compact { 10. } else { 14. };
+        row().w_full().px(u.p(9.)).h(u.p(height)).child(
+            u.choice(id, active.then(|| u.select()), cx, move |s, _| {
+                s.ui.extensions.select(group, i)
+            })
             .flex_1()
+            .min_w_0()
+            .h(u.p(height - 4.))
+            .px(u.p(pad))
+            .gap(u.p(pad))
+            .rounded(u.p(11.))
+            .aria_label(item.name.clone())
+            .aria_selected(active)
+            .tooltip(u.hint(tip))
+            .child(badge(u, &item.category, if compact { 38. } else { 43. }))
             .child(
-                row()
-                    .h(line)
+                col()
+                    .flex_1()
+                    .gap(u.p(1.))
                     .child(
-                        u.label(listing.name, 14., u.text_primary)
+                        u.label(item.name.clone(), 14., u.text_primary)
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(space())
-                    .when(available && !compact, |d| {
-                        d.child(
-                            row()
-                                .flex_none()
-                                .gap(u.p(5.))
-                                .mr(u.p(13.))
-                                .child(star(u, 12.))
-                                .child(
-                                    u.label(listing.rating, 11.75, u.text_secondary)
-                                        .font_weight(FontWeight::MEDIUM),
-                                ),
-                        )
-                    }),
-            )
-            .child(
-                row()
-                    .h(line)
-                    .child(u.label(listing.subtitle, 12.5, u.text_secondary)),
-            )
-            .child(
-                row()
-                    .h(line)
-                    .gap(u.p(7.))
-                    .child(
-                        u.label(listing.publisher, 12., u.text_muted)
-                            .font_weight(FontWeight::MEDIUM),
-                    )
-                    .when(listing.verified, |d| {
-                        d.child(u.mark("success", 13., u.active()))
-                    })
-                    .when(disabled, |d| {
-                        d.child(u.label("Disabled", 12., u.text_secondary))
-                    })
-                    .child(space())
-                    .child(action),
-            );
-        let h = (if available { 85. } else { 83. }) * u.type_scale.max(1.);
-        let pad = if compact { 9. } else { 16. };
-        row()
-            .flex_none()
-            .px(u.p(if compact { 8. } else { 11. }))
-            .h(u.p(h))
-            .child(
-                u.choice(id, active.then(|| u.select()), cx, move |s, _| {
-                    s.ui.extensions.select(group, i)
-                })
-                .flex_1()
-                .min_w_0()
-                .rounded(u.p(11.))
-                .h(u.p(77. * u.type_scale.max(1.)))
-                .pl(u.p(pad))
-                .pr(u.p(if !available { pad - 3. } else { pad }))
-                .gap(u.p(pad - 1.))
-                .aria_label(listing.name)
-                .aria_selected(active)
-                .when(compact, |d| {
-                    d.tooltip(u.hint(format!("{}  ·  {}", listing.name, listing.subtitle)))
-                })
-                .child(
-                    self.ui
-                        .extensions
-                        .artwork
-                        .icon(listing.icon, u.p(if compact { 39. } else { 44. }), cx)
-                        .when(disabled, |d| d.opacity(0.55)),
-                )
-                .child(content),
-            )
+                    .child(second),
+            ),
+        )
     }
 }

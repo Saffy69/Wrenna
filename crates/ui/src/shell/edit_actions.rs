@@ -1,6 +1,7 @@
 use super::*;
-use gpui_component::input::{EditorState, RopeExt};
-use lsp_types::{CompletionItem, CompletionItemKind};
+use forge_extensions::{Registry, Snippet};
+use gpui_component::input::{EditorState, Rope, RopeExt};
+use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
 use std::collections::BTreeSet;
 
 fn keywords(lang: &str) -> &'static str {
@@ -20,7 +21,57 @@ fn keywords(lang: &str) -> &'static str {
         _ => "",
     }
 }
-fn complete(v: &mut EditorState, lang: &str, cx: &mut Context<EditorState>) {
+fn snippet_items<'a>(
+    text: &Rope,
+    cursor: usize,
+    prefix: &str,
+    snippets: impl Iterator<Item = (&'a str, &'a Snippet)>,
+) -> Vec<CompletionItem> {
+    // GPUI's insert_text appends at the caret. An explicit text_edit
+    // replaces the whole typed prefix, including on lines containing emoji.
+    let mut range = None;
+    // Exact entries win over longer prefixes, even with many installed
+    // packs. Keep the menu bounded before cloning any body text.
+    let mut exact = Vec::new();
+    let mut partial = Vec::new();
+    for (id, snippet) in snippets {
+        if snippet.prefix == prefix {
+            exact.push((id, snippet));
+            if exact.len() == 100 {
+                break;
+            }
+        } else if partial.len() < 100 && snippet.prefix.starts_with(prefix) {
+            partial.push((id, snippet));
+        }
+    }
+    exact
+        .into_iter()
+        .chain(partial)
+        .take(100)
+        .map(|(id, snippet)| CompletionItem {
+            label: snippet.prefix.clone(),
+            detail: Some(format!("Snippet · {id}")),
+            kind: Some(CompletionItemKind::SNIPPET),
+            text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                range: *range.get_or_insert_with(|| {
+                    lsp_types::Range::new(
+                        text.offset_to_position(cursor - prefix.len()),
+                        text.offset_to_position(cursor),
+                    )
+                }),
+                new_text: snippet.body.clone(),
+            })),
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn complete(
+    v: &mut EditorState,
+    lang: &str,
+    registry: Option<&Registry>,
+    cx: &mut Context<EditorState>,
+) {
     let cursor = v.cursor();
     let text = v.text();
     let len: usize = text
@@ -52,19 +103,23 @@ fn complete(v: &mut EditorState, lang: &str, cx: &mut Context<EditorState>) {
                 && !w.starts_with(char::is_numeric)
         })
         .collect();
-    let items = words
-        .into_iter()
-        .take(100)
-        .map(|w| CompletionItem {
-            label: w.into(),
-            kind: Some(if terms.split_whitespace().any(|k| k == w) {
-                CompletionItemKind::KEYWORD
-            } else {
-                CompletionItemKind::TEXT
-            }),
-            ..Default::default()
-        })
-        .collect();
+    let mut items = snippet_items(
+        text,
+        cursor,
+        &prefix,
+        registry
+            .into_iter()
+            .flat_map(|registry| registry.snippets(lang)),
+    );
+    items.extend(words.into_iter().take(100).map(|w| CompletionItem {
+        label: w.into(),
+        kind: Some(if terms.split_whitespace().any(|k| k == w) {
+            CompletionItemKind::KEYWORD
+        } else {
+            CompletionItemKind::TEXT
+        }),
+        ..Default::default()
+    }));
     v.present_completion_items(cursor - len, prefix, items, cx);
 }
 fn line_edit(text: &str, marker: &str) -> String {
@@ -114,7 +169,7 @@ impl ForgeShell {
         let Some(state) = &tab.state else { return };
         let lang = tab.language();
         state.update(cx, |v, cx| match key {
-            "space" => complete(v, lang, cx),
+            "space" => complete(v, lang, self.ui.extensions.registry(), cx),
             "fold" => v.fold_all(cx),
             "unfold" => v.unfold_all(cx),
             "d" => {
@@ -181,6 +236,48 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snippet_text_edit_replaces_the_whole_prefix_at_unicode_boundaries() {
+        let source = "line 1\n🦀 π  rsfreq+1";
+        let text = Rope::from(source);
+        let cursor = source.find('+').unwrap();
+        let prefix = "rsfreq";
+        let snippet = Snippet {
+            title: "Frequency".into(),
+            language: "Rust".into(),
+            prefix: prefix.into(),
+            body: "fn count() {\n    // $0 stays text\n}".into(),
+        };
+        let mut other = Snippet {
+            title: "Another".into(),
+            language: "Rust".into(),
+            prefix: "rsfrequency".into(),
+            body: "other".into(),
+        };
+        let suggestions = snippet_items(
+            &text,
+            cursor,
+            prefix,
+            [("x.long", &other), ("x.short", &snippet)].into_iter(),
+        );
+        assert_eq!(suggestions.len(), 2);
+        let item = &suggestions[0];
+        assert_eq!(item.label, "rsfreq");
+        assert_eq!(item.kind, Some(CompletionItemKind::SNIPPET));
+        assert!(item.insert_text.is_none());
+        let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!()
+        };
+        let range =
+            text.position_to_offset(&edit.range.start)..text.position_to_offset(&edit.range.end);
+        assert_eq!(&source[range.clone()], prefix);
+        let mut result = source.to_owned();
+        result.replace_range(range, &edit.new_text);
+        assert_eq!(result, format!("line 1\n🦀 π  {}+1", snippet.body));
+        other.prefix = "pyfinite".into();
+        assert!(snippet_items(&text, cursor, prefix, [("x.test", &other)].into_iter()).is_empty());
+    }
+
     #[test]
     fn block_comments_preserve_internal_newlines() {
         for lang in ["HTML", "CSS", "Markdown"] {

@@ -1,37 +1,42 @@
 //! Native extension browser. The activity rail and catalog are independent of
 //! the file tree, including Ctrl B, so changing views preserves the editor.
 use super::*;
-use catalog::{Catalog, Change, Filter, Group, LISTINGS, Listing, Row};
-use gpui::{AppContext, Entity, Keystroke, ScrollHandle};
+use actions::{Action, Content, Section};
+use catalog::{Catalog, Change, Filter, Group, Row, Snapshot};
+use gpui::{AppContext, Entity, Keystroke, ScrollAnchor, ScrollHandle, ScrollStrategy};
 use gpui_component::input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp, Search};
 use gpui_component::scroll::Scrollbar;
+use menu::Menu;
+use worker::{Operation, Worker};
 
+mod actions;
 mod catalog;
 mod details;
-mod guide;
 mod menu;
-mod preview;
+mod preferences;
 mod sample;
 mod view;
-use menu::Menu;
-use preview::{Action, Preview, Section};
+mod worker;
 
 #[derive(Default)]
 pub(super) struct Extensions {
     catalog: Catalog,
-    preview: Preview,
-    sample_preferences: forge_storage::sqlite::ExtensionPreferences,
+    section: Section,
+    worker: Worker,
+    preferences: preferences::Preferences,
     example: sample::Sample,
     hidden: bool,
-    list: ScrollHandle,
+    list: view::List,
     viewport: f32,
     details: ScrollHandle,
     input: Option<Entity<InputState>>,
     searching: bool,
-    short_prompt: bool,
-    artwork: view::ArtworkCache,
     focus: Option<bool>,
     heading: Option<Group>,
+    action: Option<Action>,
+    anchor: Option<ScrollAnchor>,
+    copied: bool,
+    copy_task: Option<gpui::Task<()>>,
     menu: Option<Menu>,
     menu_index: usize,
 }
@@ -44,6 +49,7 @@ impl Extensions {
     }
 
     fn find(&mut self) {
+        self.worker.clear_success();
         self.clear_action();
         self.hidden = false;
         self.focus = Some(true);
@@ -51,10 +57,12 @@ impl Extensions {
     }
 
     fn refine(&mut self, filter: Filter, query: String) {
+        self.worker.clear_success();
         self.clear_action();
         self.catalog.refine(filter, query);
+        self.example = Default::default();
         self.heading = None;
-        self.list.scroll_to_top_of_item(0);
+        self.list.handle.set_offset(Default::default());
         if !self.catalog.filtered() {
             self.reveal_row();
         }
@@ -69,7 +77,7 @@ impl Extensions {
         if self.menu.take().is_some() {
             return;
         }
-        if self.preview.action.is_some() {
+        if self.action.is_some() {
             self.clear_action();
             self.details.scroll_to_top_of_item(0);
         } else if self.catalog.filtered() || !self.catalog.query.is_empty() {
@@ -83,18 +91,20 @@ impl Extensions {
     fn show_selected(&mut self) {
         self.clear_action();
         self.heading = None;
+        self.example = Default::default();
         self.details.scroll_to_top_of_item(0);
         self.reveal_row();
     }
 
     fn reveal_row(&self) {
         let item = Row::Item(self.catalog.group, self.catalog.selected());
-        if let Some(i) = self.catalog.rows().iter().position(|r| *r == item) {
-            self.list.scroll_to_item(i);
+        if let Some(i) = self.catalog.rows.iter().position(|r| *r == item) {
+            self.list.handle.scroll_to_item(i, ScrollStrategy::Nearest);
         }
     }
 
     fn navigate(&mut self, back: bool) {
+        self.worker.clear_success();
         if self.catalog.can_navigate(back) {
             self.catalog.navigate(back);
             self.show_selected();
@@ -103,6 +113,7 @@ impl Extensions {
     }
 
     fn select(&mut self, group: Group, index: usize) {
+        self.worker.clear_success();
         self.catalog.select(group, index);
         self.show_selected();
         self.focus = Some(false);
@@ -112,14 +123,16 @@ impl Extensions {
         self.clear_action();
         let open = &mut self.catalog.expanded[group as usize];
         *open = !*open;
+        self.catalog.rebuild();
         self.heading = Some(group);
         self.focus = Some(false);
     }
 
     fn move_selection(&mut self, key: &str) {
+        self.worker.clear_success();
         self.clear_action();
         let model = &self.catalog;
-        let rows = model.rows();
+        let rows = &model.rows;
         // Arrow keys move between items. A folded group still has a stop
         // from which Right can open it, even when every group is folded.
         let mut stops = rows.iter().enumerate().filter(|(_, row)| match row {
@@ -140,26 +153,18 @@ impl Extensions {
             match row {
                 Row::Item(g, j) => {
                     self.catalog.select(g, j);
+                    self.example = Default::default();
                     self.heading = None;
                     self.details.scroll_to_top_of_item(0);
                 }
                 Row::Heading(g, _) => self.heading = Some(g),
             }
-            self.list.scroll_to_item(i);
+            self.list.handle.scroll_to_item(i, ScrollStrategy::Nearest);
         }
     }
 }
 
 impl ForgeShell {
-    fn change_extension(&mut self, i: usize, change: Change, _cx: &mut Context<Self>) {
-        let ext = &mut self.ui.extensions;
-        ext.catalog.change(i, change);
-        ext.persist_install(&self.core.lock(), i);
-        ext.menu = None;
-        ext.focus = Some(false);
-        ext.show_selected();
-    }
-
     pub(super) fn prepare_extensions(
         &mut self,
         view: View,
@@ -167,21 +172,26 @@ impl ForgeShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if view == View::Extensions
+            && (self.ui.extensions.registry().is_some() || self.ui.extensions.worker.idle())
+        {
+            self.sync_extension_preferences(cx);
+        }
         let ext = &mut self.ui.extensions;
         if view != View::Extensions || self.ui.sheet.is_some() {
             ext.menu = None;
             ext.focus = None;
             return;
         }
-        ext.sync_preview(&self.core.lock(), &self.workspace);
-        if let Some(anchor) = &ext.preview.anchor {
+        ext.list.prepare(u, &ext.catalog);
+        if let Some(anchor) = &ext.anchor {
             anchor.scroll_to(window, cx);
             cx.on_next_frame(window, |s, _, cx| {
-                s.ui.extensions.preview.anchor = None;
+                s.ui.extensions.anchor = None;
                 cx.notify();
             });
         }
-        ext.artwork.scale = window.scale_factor();
+
         let focus = ext.focus.take();
         if focus == Some(false) {
             self.focus_handle.focus(window, cx);
@@ -197,7 +207,9 @@ impl ForgeShell {
         }
         let input = ext.input.get_or_insert_with(|| {
             let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Search Extensions in Marketplace")
+                InputState::new(window, cx)
+                    .placeholder("Search extensions")
+                    .validate(|value, _| value.len() <= 256)
             });
             cx.subscribe(&input, |s, field, event: &InputEvent, cx| {
                 let ext = &mut s.ui.extensions;
@@ -217,16 +229,6 @@ impl ForgeShell {
             .detach();
             input
         });
-        let short = view::Layout::new(u.width, false).catalog < 334. * u.type_scale;
-        if short != ext.short_prompt {
-            ext.short_prompt = short;
-            let label = if short {
-                "Search extensions"
-            } else {
-                "Search Extensions in Marketplace"
-            };
-            input.update(cx, |field, cx| field.set_placeholder(label, window, cx));
-        }
         if input.read(cx).value().as_ref() != ext.catalog.query {
             input.update(cx, |field, cx| {
                 field.set_value(ext.catalog.query.clone(), window, cx)
@@ -259,10 +261,19 @@ impl ForgeShell {
         let ctrl = key.modifiers.control || key.modifiers.platform;
         let k = key.key.as_str();
         let ext = &mut self.ui.extensions;
-        if ctrl && !key.modifiers.shift && !key.modifiers.alt && k == "f" {
-            ext.find();
-        } else if ext.menu.is_some() {
+        if ext.menu.is_some() {
             return self.extension_menu_key(k, cx);
+        } else if ctrl && !key.modifiers.shift && !key.modifiers.alt && k == "f" {
+            ext.find();
+        } else if ctrl && !key.modifiers.shift && !key.modifiers.alt && k == "r" {
+            if ext.registry().is_some() {
+                self.extension_action(Action::Refresh, cx);
+            } else {
+                self.extension_action(Action::Reload, cx);
+            }
+        } else if key.modifiers.alt && k == "m" {
+            ext.hidden = false;
+            ext.show_menu(Menu::Catalog);
         } else if ctrl && !key.modifiers.alt && k == "tab" {
             ext.cycle_section(key.modifiers.shift);
         } else if key.modifiers.alt && k == "f" {
@@ -287,10 +298,10 @@ impl ForgeShell {
             offset.y = (offset.y + step).clamp(-scroll.max_offset().y, px(0.));
             scroll.set_offset(offset);
         } else if matches!(k, "enter" | "space")
-            && let Some(action) = ext.preview.action
+            && let Some(action) = ext.action
         {
             self.extension_action(action, cx);
-        } else if matches!(k, "enter" | "space") && ext.hidden {
+        } else if matches!(k, "enter" | "space") && ext.hidden && !ext.catalog.rows.is_empty() {
             ext.show_menu(Menu::Manage);
         } else if !ext.hidden {
             let group = ext.heading.unwrap_or(ext.catalog.group);
@@ -300,7 +311,7 @@ impl ForgeShell {
                 "right" if !ext.catalog.expanded[group as usize] => ext.toggle_group(group),
                 "right" if ext.heading.is_some() => ext.move_selection("down"),
                 "enter" | "space" if ext.heading.is_some() => ext.toggle_group(group),
-                "enter" | "space" if !ext.catalog.rows().is_empty() => ext.show_menu(Menu::Manage),
+                "enter" | "space" if !ext.catalog.rows.is_empty() => ext.show_menu(Menu::Manage),
                 "/" => ext.find(),
                 _ => return false,
             }
@@ -316,24 +327,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keyboard_can_reopen_a_folded_catalog_and_browse_to_the_end() {
+    fn keyboard_reopens_folded_groups_and_navigates_back_after_filtering() {
         let mut ext = Extensions::default();
-        ext.catalog.expanded.fill(false);
+        ext.toggle_group(Group::Available);
         ext.move_selection("home");
-        assert_eq!(ext.heading, Some(Group::Installed));
+        assert_eq!(ext.heading, Some(Group::Available));
+        ext.toggle_group(Group::Available);
         ext.move_selection("down");
-        assert_eq!(ext.heading, Some(Group::Updates));
-        ext.toggle_group(Group::Updates);
-        ext.move_selection("down");
-        assert_eq!(ext.catalog.group, Group::Updates);
-        assert_eq!(ext.catalog.selected(), 1);
-        ext.clear();
+        assert_eq!(ext.catalog.selected(), 0);
         ext.move_selection("end");
-        assert_eq!(ext.catalog.selected(), LISTINGS.len() - 1);
+        let end = ext.catalog.item().id.clone();
+        ext.refine(Filter::All, "rsfreq".into());
+        ext.cycle_section(true);
+        assert_eq!(ext.section, Section::Changelog);
+        ext.cycle_action(true);
+        assert_eq!(ext.action, Some(Action::Suggest));
+        ext.navigate(true);
+        assert_eq!(ext.catalog.item().id, end);
+        assert_eq!(ext.action, None);
+        ext.navigate(false);
+        assert_eq!(ext.catalog.item().id, "forge.rust-tools");
         ext.toggle_catalog();
         assert!(ext.hidden);
         ext.find();
         assert!(!ext.hidden);
-        assert_eq!(ext.catalog.selected(), LISTINGS.len() - 1);
+    }
+
+    #[test]
+    fn all_external_links_stay_in_the_forge_repository() {
+        for listing in forge_extensions::bundled_catalog() {
+            let source = Action::Source.url(Some(listing));
+            assert!(
+                source
+                    .starts_with("https://github.com/Saffy69/forge/blob/main/extensions/packages/")
+            );
+            assert!(source.ends_with(&format!(
+                "/{}/{}.json",
+                listing.metadata.id, listing.metadata.version
+            )));
+            assert_eq!(
+                Action::Contribute.url(Some(listing)),
+                "https://github.com/Saffy69/forge/blob/main/extensions/README.md"
+            );
+            assert_eq!(
+                Action::Suggest.url(Some(listing)),
+                "https://github.com/Saffy69/forge/issues/new?template=extension.yml"
+            );
+        }
     }
 }

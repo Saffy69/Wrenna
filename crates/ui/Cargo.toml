@@ -10,6 +10,7 @@ anyhow.workspace = true
 chrono.workspace = true
 forge-app-core.workspace = true
 forge-common.workspace = true
+forge-extensions.workspace = true
 forge-live.workspace = true
 forge-sessions.workspace = true
 forge-storage.workspace = true

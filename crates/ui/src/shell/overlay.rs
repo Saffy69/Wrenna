@@ -391,7 +391,10 @@ impl ForgeShell {
             "]" if ctrl && key.modifiers.shift && editing => self.edit_action("unfold", window, cx),
             "r" if ctrl && editing && !key.modifiers.shift => self.reload_file(window, cx),
             "s" if ctrl && editing && key.modifiers.shift && !viewing_image => {
-                self.open(Some(SaveAs))
+                self.open(Some(SaveAs));
+                if let Some(tab) = self.workspace.current().filter(|t| t.scratch) {
+                    self.ui.draft = tab.name();
+                }
             }
             "s" if ctrl && editing => self.save_file(None, cx),
             "g" if ctrl && editing && !viewing_image && !key.modifiers.shift => {

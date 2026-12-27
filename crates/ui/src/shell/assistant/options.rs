@@ -67,9 +67,13 @@ impl Session {
     }
 
     pub(in crate::shell) fn agent_draft(&mut self, i: usize) {
+        self.assistant_draft(AGENTS[i].2);
+    }
+
+    pub(in crate::shell) fn assistant_draft(&mut self, body: &str) {
         // Never replace an in-progress message or send a command on selection.
         self.create_chat();
-        self.prompt = Message::plain(AGENTS[i].2);
+        self.prompt = Message::plain(body);
         self.composer = None;
     }
 }

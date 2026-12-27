@@ -40,6 +40,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 forge-common = { path = "crates/common" }
+forge-extensions = { path = "crates/extensions" }
 forge-storage = { path = "crates/storage" }
 forge-sessions = { path = "crates/sessions" }
 forge-live = { path = "crates/live" }

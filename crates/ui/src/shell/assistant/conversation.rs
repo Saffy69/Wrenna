@@ -227,6 +227,7 @@ impl Session {
     pub(super) fn create_chat(&mut self) {
         if self.chats.items.is_empty()
             || self.prompt.ready()
+            || !self.prompt.text.is_empty()
             || !self.chats.active().turns.is_empty()
         {
             self.chats.items.push(Chat::default());
@@ -367,7 +368,7 @@ pub(super) fn sierra_time() -> Chat {
 }
 
 impl ForgeShell {
-    pub(super) fn setup_chats(&mut self, active: View) {
+    pub(in crate::shell) fn setup_chats(&mut self, active: View) {
         if self.ui.chats.items.is_empty()
             && (active == View::Ai || (active == View::Editor && self.ui.show_assistant))
         {
@@ -644,6 +645,27 @@ mod tests {
         assert!(!ui.chats.active().sample);
         assert_eq!(ui.chats.active().name(), "Another project");
         assert_eq!(ui.prompt, Message::plain("Another draft"));
+    }
+
+    #[test]
+    fn extension_prompts_leave_existing_messages_and_attachments_unsent() {
+        let mut ui = Session::default();
+        ui.create_chat();
+        ui.prompt.text = "Keep this".into();
+        ui.prompt.attach("draft.txt".into());
+        let original = ui.prompt.clone();
+        ui.assistant_draft("Review this\n\n");
+        assert_eq!(ui.prompt, Message::plain("Review this\n\n"));
+        assert_eq!(ui.chats.items.len(), 2);
+        assert!(ui.chats.items.iter().all(|chat| chat.turns.is_empty()));
+        ui.switch_chat(0);
+        assert_eq!(ui.prompt, original);
+        ui.switch_chat(1);
+        assert_eq!(ui.prompt, Message::plain("Review this\n\n"));
+        ui.prompt.text = "   ".into();
+        ui.assistant_draft("New draft");
+        ui.switch_chat(1);
+        assert_eq!(ui.prompt.text, "   ");
     }
 
     #[test]

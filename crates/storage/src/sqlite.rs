@@ -3,7 +3,6 @@ use chrono::{DateTime, Utc};
 use forge_common::{ForgeError, ForgeResult, WorkspaceId, WorkspaceRecord};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -17,21 +16,11 @@ pub struct PreviewSelection {
     pub focus_right: bool,
 }
 
-/// Absence of a package key means use the bundled default. An explicit
-/// None records removal of a package that shipped in the preview.
-pub type PreviewInstalls = BTreeMap<String, Option<PreviewInstall>>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PreviewInstall {
-    pub version: String,
-    pub enabled: bool,
-}
-
+/// Per-project browser position, independent of the profile-wide registry.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionPreferences {
     pub selected: String,
     pub section: String,
-    pub settings: BTreeMap<String, bool>,
 }
 
 /// Embedded SQLite WAL state store for workspaces, layouts, and app metadata.
@@ -190,17 +179,9 @@ impl StateStore {
         self.load_state(&format!("previews/{id}"))
     }
 
-    pub fn load_preview_installs(&self) -> ForgeResult<PreviewInstalls> {
-        Ok(self.load_state("extensions/installs")?.unwrap_or_default())
-    }
-
-    pub fn save_preview_installs(&self, installs: &PreviewInstalls) -> ForgeResult<()> {
-        self.save_state("extensions/installs", installs)
-    }
-
     pub fn load_extension_preferences(&self, id: WorkspaceId) -> ForgeResult<ExtensionPreferences> {
         Ok(self
-            .load_state(&format!("extensions/workspaces/{id}"))?
+            .load_state(&format!("extensions/browser/{id}"))?
             .unwrap_or_default())
     }
 
@@ -209,7 +190,7 @@ impl StateStore {
         id: WorkspaceId,
         preferences: &ExtensionPreferences,
     ) -> ForgeResult<()> {
-        self.save_state(&format!("extensions/workspaces/{id}"), preferences)
+        self.save_state(&format!("extensions/browser/{id}"), preferences)
     }
 
     fn save_state(&self, key: &str, value: &impl Serialize) -> ForgeResult<()> {
@@ -248,19 +229,12 @@ mod tests {
     use forge_common::LayoutPreset;
 
     #[test]
-    fn corrupt_preview_data_is_reported_and_separate_from_editor_state() {
+    fn corrupt_extension_preferences_are_reported_and_separate_from_editor_state() {
         let store = StateStore::open_in_memory().unwrap();
         let id = WorkspaceId::new();
         store
-            .save_state("extensions/installs", &"wrong type")
+            .save_state(&format!("extensions/browser/{id}"), &"invalid preferences")
             .unwrap();
-        store
-            .save_state(
-                &format!("extensions/workspaces/{id}"),
-                &"invalid preferences",
-            )
-            .unwrap();
-        assert!(store.load_preview_installs().is_err());
         assert!(store.load_extension_preferences(id).is_err());
         assert_eq!(store.load_previews(id).unwrap(), None);
         assert_eq!(store.load_layout().unwrap(), None);
@@ -269,6 +243,33 @@ mod tests {
                 .load_extension_preferences(WorkspaceId::new())
                 .unwrap(),
             ExtensionPreferences::default()
+        );
+    }
+
+    #[test]
+    fn extension_preferences_ignore_legacy_simulated_installs_and_toggles() {
+        let store = StateStore::open_in_memory().unwrap();
+        let project = WorkspaceId::new();
+        store.save_state("extensions/installs", &"unused").unwrap();
+        let legacy = serde_json::json!({"selected": "forge.rust-tools", "section": "Overview", "settings": {}});
+        store
+            .save_state(&format!("extensions/workspaces/{project}"), &legacy)
+            .unwrap();
+        assert_eq!(
+            store.load_extension_preferences(project).unwrap(),
+            ExtensionPreferences::default()
+        );
+        let new = ExtensionPreferences {
+            selected: "forge.python-data".into(),
+            section: "Contents".into(),
+        };
+        store.save_extension_preferences(project, &new).unwrap();
+        assert_eq!(store.load_extension_preferences(project).unwrap(), new);
+        assert_eq!(
+            store
+                .load_state::<serde_json::Value>(&format!("extensions/workspaces/{project}"))
+                .unwrap(),
+            Some(legacy)
         );
     }
 

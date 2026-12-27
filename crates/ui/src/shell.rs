@@ -371,7 +371,7 @@ impl ForgeShell {
                 state.config().keyboard.clone(),
             )
         };
-        Self {
+        let mut shell = Self {
             core,
             runtime,
             themes: ThemeRegistry::load(&themes_dir),
@@ -399,7 +399,9 @@ impl ForgeShell {
             project: Default::default(),
             first_frame_logged: false,
             _keyboard_listener: keyboard_listener,
-        }
+        };
+        shell.load_extensions(cx);
+        shell
     }
 
     fn sierra_example(&self) -> bool {

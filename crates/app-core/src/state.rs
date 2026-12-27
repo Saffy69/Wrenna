@@ -6,7 +6,6 @@ use forge_common::{
     LayoutPreset, Notification, NotificationId, NotificationLevel, TaskId, WorkspaceId,
     WorkspaceRecord,
 };
-use forge_storage::sqlite::{ExtensionPreferences, PreviewInstall, PreviewInstalls};
 use forge_storage::{
     ForgeConfig, ForgePaths, KeyboardPreferences, LayoutState, PreviewSelection, StateStore,
 };
@@ -108,40 +107,6 @@ impl AppCore {
     pub fn save_previews(&self, selection: &PreviewSelection) -> ForgeResult<()> {
         if let Some(workspace) = &self.active_workspace {
             self.store.lock().save_previews(workspace.id, selection)?;
-        }
-        Ok(())
-    }
-
-    pub fn load_preview_installs(&self) -> ForgeResult<PreviewInstalls> {
-        self.store.lock().load_preview_installs()
-    }
-
-    pub fn save_preview_install(
-        &self,
-        id: &str,
-        install: Option<PreviewInstall>,
-    ) -> ForgeResult<()> {
-        let store = self.store.lock();
-        let mut installs = store.load_preview_installs()?;
-        installs.insert(id.into(), install);
-        store.save_preview_installs(&installs)
-    }
-
-    pub fn load_extension_preferences(&self) -> ForgeResult<ExtensionPreferences> {
-        match &self.active_workspace {
-            Some(workspace) => self.store.lock().load_extension_preferences(workspace.id),
-            None => Ok(ExtensionPreferences::default()),
-        }
-    }
-
-    pub fn save_extension_preferences(
-        &self,
-        preferences: &ExtensionPreferences,
-    ) -> ForgeResult<()> {
-        if let Some(workspace) = &self.active_workspace {
-            self.store
-                .lock()
-                .save_extension_preferences(workspace.id, preferences)?;
         }
         Ok(())
     }
