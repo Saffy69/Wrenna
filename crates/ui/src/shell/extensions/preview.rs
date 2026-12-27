@@ -311,14 +311,15 @@ mod tests {
             std::fs::create_dir_all(&path).unwrap();
             path
         });
-        let [one, two] = projects
-            .clone()
-            .map(|root| Workspace::new(Some(root), None));
-        {
-            let mut core = AppCore::initialize(paths.clone()).unwrap();
-            core.open_workspace(projects[0].clone()).unwrap();
+        let first_id = {
+            let core = Mutex::new(AppCore::initialize(paths.clone()).unwrap());
+            let id = core.lock().open_workspace(&projects[0]).unwrap().id;
+            // Use the shell's canonical root, even when the temp directory is a symlink.
+            let one = Workspace::from_core(&core);
+            let core = core.lock();
             let mut ext = Extensions::default();
             ext.sync_preview(&core, &one);
+            assert_eq!(ext.preview.workspace, Some(id));
             ext.toggle_setting(0);
             for (i, change) in [
                 (0, Change::Toggle),
@@ -336,10 +337,13 @@ mod tests {
             let saved = core.load_extension_preferences().unwrap();
             assert_eq!(saved.selected, LISTINGS[3].id);
             assert!(!saved.settings["rust-lang.rust-analyzer.inlayHints"]);
-        }
-        let mut core = AppCore::initialize(paths).unwrap();
+            id
+        };
+        let core = Mutex::new(AppCore::initialize(paths).unwrap());
+        let one = Workspace::from_core(&core);
         let mut ext = Extensions::default();
-        ext.sync_preview(&core, &one);
+        ext.sync_preview(&core.lock(), &one);
+        assert_eq!(ext.preview.workspace, Some(first_id));
         assert_eq!(ext.preview.section, Section::Commands);
         assert_eq!(ext.listing().id, LISTINGS[3].id);
         assert_eq!(ext.catalog.group, Group::Recommended);
@@ -348,20 +352,53 @@ mod tests {
         assert!(ext.catalog.installed[1].unwrap().current);
         assert!(ext.catalog.installed[4].is_some());
         assert!(ext.catalog.installed[3].is_none());
-        core.open_workspace(projects[1].clone()).unwrap();
-        ext.sync_preview(&core, &two);
+        let second_id = core.lock().open_workspace(&projects[1]).unwrap().id;
+        assert_ne!(first_id, second_id);
+        assert_eq!(one.project_id(&core.lock()), None);
+        let two = Workspace::from_core(&core);
+        ext.sync_preview(&core.lock(), &two);
+        assert_eq!(ext.preview.workspace, Some(second_id));
         assert_eq!(ext.preview.section, Section::Overview);
         assert_eq!(ext.settings(), [true, true]);
         assert!(!ext.catalog.installed[0].unwrap().enabled);
         ext.toggle_setting(1);
-        ext.sync_preview(&core, &two);
-        core.open_workspace(projects[0].clone()).unwrap();
-        ext.sync_preview(&core, &one);
+        ext.sync_preview(&core.lock(), &two);
+        core.lock().open_workspace(&projects[0]).unwrap();
+        let one = Workspace::from_core(&core);
+        ext.sync_preview(&core.lock(), &one);
+        assert_eq!(ext.preview.workspace, Some(first_id));
         ext.select(Group::Installed, 0);
         assert_eq!(ext.settings(), [false, true]);
         for path in projects {
             assert!(path.read_dir().unwrap().next().is_none());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preferences_follow_the_same_project_through_a_symlinked_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = ForgePaths::from_dirs(temp.path().join("config"), temp.path().join("data"));
+        let real = temp.path().join("private/var");
+        let alias = temp.path().join("var");
+        std::fs::create_dir_all(real.join("project")).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let core = Mutex::new(AppCore::initialize(paths).unwrap());
+        let opened = core.lock().open_workspace(alias.join("project")).unwrap();
+        let workspace = Workspace::from_core(&core);
+        let mut ext = Extensions::default();
+        ext.sync_preview(&core.lock(), &workspace);
+        assert_eq!(ext.preview.workspace, Some(opened.id));
+        ext.section(Section::Commands);
+        ext.sync_preview(&core.lock(), &workspace);
+
+        let reopened = core.lock().open_workspace(real.join("project")).unwrap();
+        assert_eq!(reopened.id, opened.id);
+        let workspace = Workspace::from_core(&core);
+        let mut restored = Extensions::default();
+        restored.sync_preview(&core.lock(), &workspace);
+        assert_eq!(restored.preview.section, Section::Commands);
     }
 
     #[test]
