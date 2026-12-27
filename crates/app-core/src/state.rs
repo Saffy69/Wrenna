@@ -111,6 +111,36 @@ impl AppCore {
         Ok(())
     }
 
+    pub fn load_missions(
+        &self,
+        project: Option<WorkspaceId>,
+    ) -> ForgeResult<Vec<forge_storage::MissionDraft>> {
+        self.store.lock().load_mission_drafts(project)
+    }
+
+    pub fn create_mission(
+        &self,
+        project: Option<WorkspaceId>,
+        text: &str,
+    ) -> ForgeResult<forge_storage::MissionDraft> {
+        self.store.lock().save_mission_draft(project, None, text)
+    }
+
+    pub fn change_mission(
+        &self,
+        project: Option<WorkspaceId>,
+        previous: &forge_storage::MissionDraft,
+        replacement: Option<&str>,
+    ) -> ForgeResult<()> {
+        let store = self.store.lock();
+        match replacement {
+            Some(text) => store
+                .save_mission_draft(project, Some(previous), text)
+                .map(|_| ()),
+            None => store.delete_mission_draft(project, previous),
+        }
+    }
+
     pub fn notifications(&self) -> &[Notification] {
         &self.notifications
     }

@@ -13,7 +13,6 @@ pub(super) enum Source {
 }
 
 impl Source {
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Offline => "Offline",

@@ -29,6 +29,7 @@ mod formatting;
 mod gutter;
 mod images;
 mod keyboard;
+mod missions;
 mod navigation;
 mod overlay;
 mod overview;
@@ -133,7 +134,8 @@ enum Sheet {
     Diff,
     Projects,
     NewMission,
-    EditMission(usize),
+    EditMission(i64),
+    DeleteMission(i64),
     Notifications,
     Share,
     Profile,
@@ -191,7 +193,7 @@ struct Session {
     composer: Option<gpui::Entity<gpui_component::input::TextareaState>>,
     chats: assistant::Chats,
     other_chats: std::collections::HashMap<Option<PathBuf>, assistant::Chats>,
-    missions: overview::Drafts,
+    missions: missions::Drafts,
     mission_scroll: gpui::ScrollHandle,
     assistant: usize,
     console: usize,
@@ -577,8 +579,14 @@ impl ForgeShell {
         if self.ui.field.take().is_some() {
             self.ui.restore_shell_focus = true;
         }
-        let closing_agent =
-            matches!(self.ui.sheet, Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId)) && sheet.is_none();
+        let closing_agent = matches!(
+            self.ui.sheet,
+            Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId)
+        ) && sheet.is_none();
+        self.ui.missions.error = None;
+        if sheet == Some(Sheet::Missions) {
+            self.reload_missions();
+        }
         self.ui.sheet = sheet;
         self.ui.draft.clear();
         self.ui.selected = 0;
@@ -773,6 +781,7 @@ impl Render for ForgeShell {
         }
         self.release_profile_images(window);
         self.reset_tools(cx);
+        self.sync_missions();
         let size = window.viewport_size();
         let insets = gpui_component::window_paddings(window);
         let mut u = Ui::new(
@@ -840,7 +849,9 @@ impl Render for ForgeShell {
                     self.ui.focus_assistant();
                 }
                 self.ui.chats.menu = false;
-                if l.active_environment == View::ModelCockpit || self.ui.last_view == Some(View::ModelCockpit) {
+                if l.active_environment == View::ModelCockpit
+                    || self.ui.last_view == Some(View::ModelCockpit)
+                {
                     self.ui.chats.option = None;
                     self.ui.chats.options_scroll.scroll_to_item(0);
                 }

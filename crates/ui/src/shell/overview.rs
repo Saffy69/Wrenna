@@ -1,63 +1,27 @@
 use super::*;
 use gpui::{ObjectFit, StyledImage};
-use std::{collections::HashMap, path::Path};
-
-/// Drafts survive project switches within this window. No agent is started.
-#[derive(Default)]
-pub(super) struct Drafts(HashMap<Option<PathBuf>, Vec<String>>);
-
-impl Drafts {
-    pub fn for_project(&self, root: &Option<PathBuf>) -> &[String] {
-        self.0.get(root).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn save(&mut self, root: &Option<PathBuf>, index: Option<usize>, draft: String) {
-        let drafts = self.0.entry(root.clone()).or_default();
-        if let Some(index) = index {
-            if let Some(old) = drafts.get_mut(index) {
-                *old = draft;
-            }
-        } else {
-            drafts.push(draft);
-        }
-    }
-}
+use std::path::Path;
 
 impl ForgeShell {
-    pub(super) fn edit_mission(&mut self, index: usize) {
-        let Some(draft) = self
-            .ui
-            .missions
-            .for_project(&self.workspace.root)
-            .get(index)
-            .cloned()
-        else {
-            return;
-        };
-        self.open(Some(Sheet::EditMission(index)));
-        self.ui.draft = draft;
-    }
-
     pub(super) fn draft_row(
         &self,
         u: &Ui,
-        index: usize,
-        draft: &str,
+        draft: &forge_storage::MissionDraft,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        u.hit(format!("draft-{index}"), cx, move |s, _| {
-            s.edit_mission(index)
-        })
-        .h(u.p(43.))
-        .px(u.p(10.))
-        .gap(u.p(10.))
-        .flex_none()
-        .aria_label(format!("Edit {draft}"))
-        .tooltip(u.hint(draft.to_owned()))
-        .child(u.mark("circle", 16., u.text_secondary))
-        .child(u.text(draft.to_owned()).flex_1())
-        .child(u.sub("Draft"))
-        .child(u.icon("pencil", 15.))
+        let id = draft.id;
+        let text = &draft.text;
+        u.hit(format!("draft-{id}"), cx, move |s, _| s.edit_mission(id))
+            .h(u.p(43.))
+            .px(u.p(10.))
+            .gap(u.p(10.))
+            .flex_none()
+            .aria_label(format!("Edit draft {text}"))
+            .tooltip(u.hint(text.clone()))
+            .child(u.mark("circle", 16., u.text_secondary))
+            .child(u.text(text.clone()).flex_1().min_w_0().text_ellipsis())
+            .child(u.sub("Draft"))
+            .child(u.icon("pencil", 15.))
     }
 
     pub(super) fn mission_control(&self, u: &Ui, width: f32, cx: &mut Context<Self>) -> Div {
@@ -65,7 +29,7 @@ impl ForgeShell {
         let width = (width - if collaborators { 290. } else { 0. }).min(1050.);
         let narrow = width < 870. * u.type_scale;
         let compact = u.height < 780.;
-        let drafts = self.ui.missions.for_project(&self.workspace.root);
+        let drafts = self.ui.missions.items();
         let mut recent = col().flex_1().gap(u.p(3.)).child(
             row()
                 .h(u.p(44.))
@@ -322,7 +286,7 @@ impl ForgeShell {
                         .h(u.p(33.))
                         .gap(u.p(9.))
                         .child(u.title("Mission drafts"))
-                        .child(u.sub("This session"))
+                        .child(u.sub("Stored locally"))
                         .child(space())
                         .when(drafts.len() > 3, |r| {
                             r.child(
@@ -333,8 +297,8 @@ impl ForgeShell {
                         }),
                 );
                 let mut items = u.card().p(u.p(4.));
-                for (i, draft) in drafts.iter().enumerate().rev().take(3) {
-                    items = items.child(self.draft_row(u, i, draft, cx));
+                for draft in drafts.iter().take(3) {
+                    items = items.child(self.draft_row(u, draft, cx));
                 }
                 d.child(section.child(items))
             })
@@ -375,22 +339,5 @@ impl ForgeShell {
                 d.child(u.separator().h_full())
                     .child(self.collaboration(u, false, cx))
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn editing_a_mission_keeps_the_other_projects_drafts_intact() {
-        let mut drafts = Drafts::default();
-        let a = Some(PathBuf::from("alpha"));
-        let b = Some(PathBuf::from("beta"));
-        drafts.save(&a, None, "Plan a route".into());
-        drafts.save(&b, None, "Create the map".into());
-        drafts.save(&a, Some(0), "Plan a loop".into());
-        assert_eq!(drafts.for_project(&a), ["Plan a loop"]);
-        assert_eq!(drafts.for_project(&b), ["Create the map"]);
-        assert!(drafts.for_project(&None).is_empty());
     }
 }

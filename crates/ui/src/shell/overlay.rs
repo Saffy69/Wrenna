@@ -30,6 +30,7 @@ impl Sheet {
             Projects => "Open Project",
             NewMission => "New mission",
             EditMission(_) => "Edit mission draft",
+            DeleteMission(_) => "Delete mission draft",
             Notifications => "Notifications",
             Share => "Share Session",
             Profile => "Profile and GitHub",
@@ -70,7 +71,7 @@ impl Sheet {
             Pro => "forge",
             Branch | Commit => "branch",
             Logs => "log",
-            Discard => "delete",
+            Discard | DeleteMission(_) => "delete",
             Sessions => "bot",
             SharePrompt => "lock",
             AttachTab => "attach",
@@ -92,7 +93,7 @@ impl Sheet {
             GoTo => Some("Line or line:column"),
             SearchProject => Some("Search file contents and press Enter"),
             Palette => Some("Type a command or file name…"),
-            NewMission | EditMission(_) => Some("What should the team build?"),
+            NewMission | EditMission(_) => Some("What should happen next?"),
             NewFile => Some("File name"),
             Commit => Some("Commit message"),
             _ => None,
@@ -189,8 +190,7 @@ impl ForgeShell {
                 } else {
                     None
                 };
-                self.ui.missions.save(&self.workspace.root, index, draft);
-                self.open(Some(Missions))
+                self.save_mission(index, Some(draft));
             }
             NewFile => {
                 self.workspace.add_scratch(draft.into());
@@ -517,7 +517,9 @@ impl ForgeShell {
             .w(u.p(match sheet {
                 Diff => (u.width - 90.).min(870.),
                 Shortcuts => 560.,
-                LiveSessions | SharePrompt | Sessions | ModelId | AttachTab => (u.width - 32.).min(582.),
+                LiveSessions | SharePrompt | Sessions | ModelId | AttachTab => {
+                    (u.width - 32.).min(582.)
+                }
                 Palette | Tabs | Files | Symbols | SearchProject => 652.,
                 Notifications => 422.,
                 _ => 480.,
@@ -631,7 +633,12 @@ impl ForgeShell {
             );
         }
         if matches!(sheet, ModelId | AttachTab | Sessions) {
-            return self.present_sheet(u, sheet, panel.child(self.assistant_choices(u, sheet, cx)), cx);
+            return self.present_sheet(
+                u,
+                sheet,
+                panel.child(self.assistant_choices(u, sheet, cx)),
+                cx,
+            );
         }
         let mut body = col()
             .id(format!("sheet-{}", sheet.title()))
@@ -659,6 +666,13 @@ impl ForgeShell {
                 .text_color(u.text_secondary)
                 .child(text.to_string())
         };
+        if matches!(
+            sheet,
+            Missions | NewMission | EditMission(_) | DeleteMission(_)
+        ) && let Some(error) = &self.ui.missions.error
+        {
+            body = body.child(note(error).text_color(u.status_error));
+        }
         match sheet {
             Shortcuts | Palette | Tabs | Files | Symbols | SearchProject => {
                 unreachable!("dedicated sheet body")
@@ -768,7 +782,7 @@ impl ForgeShell {
             NewMission | EditMission(_) | NewFile => {
                 let (description, action) = if sheet != NewFile {
                     (
-                        "Drafts stay in this project until you quit Forge. Saving a draft does not start an agent.",
+                        "Drafts are stored locally for this project. Saving a draft does not start an agent.",
                         if sheet == NewMission {
                             "Save mission draft"
                         } else {
@@ -790,6 +804,31 @@ impl ForgeShell {
                             1.
                         }),
                 );
+                if let EditMission(id) = sheet {
+                    body = body.child(item(
+                        u.hit("delete-draft", cx, move |s, _| {
+                            s.open(Some(DeleteMission(id)))
+                        }),
+                        "delete",
+                        "Delete draft…",
+                    ));
+                }
+            }
+            DeleteMission(id) => {
+                body = body
+                    .child(note("Remove this saved draft from the current project?"))
+                    .child(item(
+                        u.hit("delete-draft", cx, move |s, _| {
+                            s.save_mission(Some(id), None)
+                        }),
+                        "delete",
+                        "Delete draft",
+                    ))
+                    .child(item(
+                        u.hit("cancel-delete-draft", cx, move |s, _| s.edit_mission(id)),
+                        "close",
+                        "Cancel",
+                    ));
             }
             Projects => {
                 body = body
@@ -849,14 +888,14 @@ impl ForgeShell {
                 }
             }
             Missions => {
-                let drafts = self.ui.missions.for_project(&self.workspace.root);
+                let drafts = self.ui.missions.items();
                 body = body.child(note(if drafts.is_empty() {
                     "No drafts in this project. Create one to outline your next task."
                 } else {
-                    "Select a draft to edit it. Drafts last until you quit Forge."
+                    "Select a draft to edit it. These drafts stay on this device."
                 }));
-                for (i, mission) in drafts.iter().enumerate().rev() {
-                    body = body.child(self.draft_row(u, i, mission, cx));
+                for mission in drafts {
+                    body = body.child(self.draft_row(u, mission, cx));
                 }
                 body = body.child(item(
                     u.hit("mission", cx, |s, _| s.open(Some(NewMission))),
@@ -944,7 +983,9 @@ impl ForgeShell {
                         &format!("Start a {name} chat"),
                     ).child(space()).child(u.sub("Enter")));
             }
-            Sessions | SharePrompt | ModelId | AttachTab => unreachable!("dedicated assistant panel"),
+            Sessions | SharePrompt | ModelId | AttachTab => {
+                unreachable!("dedicated assistant panel")
+            }
             Share => {
                 body = body
                     .child(note(

@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 1;
+mod missions;
+pub use missions::MissionDraft;
+
+const SCHEMA_VERSION: i64 = 2;
 
 /// The visible, workspace-relative file names. Preview contents stay on disk.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +76,7 @@ impl StateStore {
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(0);
 
-        if current < SCHEMA_VERSION {
+        if current < 1 {
             self.conn
                 .execute_batch(
                     "BEGIN IMMEDIATE;
@@ -92,6 +95,22 @@ impl StateStore {
                      COMMIT;",
                 )
                 .map_err(|e| ForgeError::Storage(format!("sqlite migration v1 failed: {e}")))?;
+        }
+        if current < SCHEMA_VERSION {
+            self.conn
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS mission_drafts (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         scope TEXT NOT NULL,
+                         text TEXT NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS mission_drafts_scope_id
+                         ON mission_drafts(scope, id DESC);
+                     INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', '2');
+                     COMMIT;",
+                )
+                .map_err(|e| ForgeError::Storage(format!("sqlite migration v2 failed: {e}")))?;
         }
         Ok(())
     }
