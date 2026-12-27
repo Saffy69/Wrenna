@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.markdown-team",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "Markdown Project Notes",
+    "description": "Capture decisions, write reproducible issue reports and prepare handoffs in Markdown.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "Markdown",
+    "readme": "Start with a decision record when a design has several viable options. Use the issue report to specify the smallest reproducible case without sharing private data.\n\nInsert mdtrade when you need an options table, mdverify for repeatable checks or mdhandoff to record what the next person needs to do. Each field is ordinary editable Markdown.",
+    "changelog": "Includes two document starters, an options table, a verification checklist and a handoff section."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Compare options in a table",
+        "language": "Markdown",
+        "prefix": "mdtrade",
+        "body": "| Option | Benefit | Cost | Open question |\n| --- | --- | --- | --- |\n| A | | | |\n| B | | | |"
+      },
+      {
+        "title": "Add a verification checklist",
+        "language": "Markdown",
+        "prefix": "mdverify",
+        "body": "## Verification\n\n- [ ] Reproduce the original behavior on a clean profile.\n- [ ] Check the expected result after the change.\n- [ ] Repeat the check with empty input and after restart.\n- [ ] Record relevant versions and attach redacted evidence."
+      },
+      {
+        "title": "Add a handoff section",
+        "language": "Markdown",
+        "prefix": "mdhandoff",
+        "body": "## Handoff\n\n**Last confirmed result**\n\n**Next action and owner**\n\n**Remaining questions**\n\n**Links to evidence**"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Architecture decision record",
+        "name": "decision.md",
+        "body": "# Decision title\n\nProposed · Date · Owner\n\n## Context\n\nWhat changed, and which constraints matter?\n\n## Decision\n\nState the choice in one sentence. Explain why it meets the constraints.\n\n## Options considered\n\n| Option | Cost | Benefits | Trade-offs |\n| --- | --- | --- | --- |\n| Current approach | | | |\n| Proposed approach | | | |\n\n## Consequences\n\nDescribe the operational impact, migration work and new failure modes.\n\n## Revisit when\n\nIdentify a measurable signal, a review date and the person who will follow up.\n"
+      },
+      {
+        "title": "Minimal issue report",
+        "name": "issue.md",
+        "body": "# Brief description of the behavior\n\n## Environment\n\n- Application version\n- Operating system and architecture\n- Relevant settings and enabled extensions\n\n## Steps to reproduce\n\n1. Begin with a disposable project.\n2. Describe the smallest input and the exact action.\n3. Record how often the behavior occurs.\n\n## Expected result\n\n## Actual result\n\n## Evidence\n\nInclude a small example or a redacted screenshot. Remove personal data, credentials and private paths before sharing.\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Edit a decision record",
+        "body": "Read the decision record I provide. Identify unstated assumptions, ambiguous ownership and missing evidence. Suggest concise edits that separate observed facts from projections. Keep all technical decisions intact and finish with one concrete question for the reviewer."
+      }
+    ]
+  }
+}

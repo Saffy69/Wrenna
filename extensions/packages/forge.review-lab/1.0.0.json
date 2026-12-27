@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.review-lab",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "Review Lab",
+    "description": "Draft focused code reviews, regression tests, migration checks and release notes from evidence you choose.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "Review",
+    "readme": "Choose a draft and add a small diff or redacted example yourself. Each draft asks for concrete evidence, names uncertainty and limits the review to the material you provide. Review and edit the text before sending it.\n\nUse the review worksheet to track findings and follow-up checks. Start with the smallest changed behavior and record an expected outcome for every test.",
+    "changelog": "Five review drafts cover correctness, regressions, migrations, performance and release notes. Includes a Markdown worksheet."
+  },
+  "contributions": {
+    "snippets": [],
+    "templates": [
+      {
+        "title": "Code review worksheet",
+        "name": "review.md",
+        "body": "# Review scope\n\n**Change under review**\n\n**Behavior that must remain unchanged**\n\n## Evidence\n\n| Location | Observed behavior | Expected behavior | Severity |\n| --- | --- | --- | --- |\n| | | | |\n\n## Checks\n\n- [ ] Read the complete changed path, including error handling.\n- [ ] Identify a test that would fail before the fix.\n- [ ] Verify a boundary case and a normal case.\n- [ ] Record anything that remains unverified.\n\n## Follow-up\n\nRecord the next action, person responsible and acceptance criteria.\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Find correctness regressions",
+        "body": "Review only the diff and context I provide below. Start with the highest-impact behavior change. For each finding, cite the relevant function or line, describe an input that triggers it, explain the expected and observed outcomes, and suggest a small correction. Label unverified assumptions. If you find no actionable issue, say so and list any untested paths.\n\nDiff and context:\n"
+      },
+      {
+        "title": "Design a regression test",
+        "body": "Given the failure report and code below, propose the smallest deterministic test that reproduces the problem. Specify setup, action, assertion and cleanup. Explain why the test would fail before the fix and pass afterward. Add one negative control and flag any missing information.\n\nFailure report and code:\n"
+      },
+      {
+        "title": "Plan a reversible data migration",
+        "body": "Review the schema change and constraints below. Describe how old and new readers behave during rollout. Identify irreversible steps, check handling of missing or duplicate values and define a dry run on a copy. Give a rollback decision point and a verification query or invariant for each stage. Do not assume a database version I have not provided.\n\nSchema and constraints:\n"
+      },
+      {
+        "title": "Evaluate a performance claim",
+        "body": "Evaluate the performance claim below. Separate measurements from assumptions. Specify a representative workload, baseline, warm-up, number of trials, relevant percentiles and at least one possible confounder. Include a correctness check and explain what result would make you reject the claim. Do not invent measurements.\n\nClaim and evidence:\n"
+      },
+      {
+        "title": "Draft evidence-based release notes",
+        "body": "Turn the supplied changes into concise release notes for application users. Group user-visible changes by task. Include migration steps or known limitations only when supported by the source text. Keep internal refactors separate and mark ambiguous claims for verification. Do not add unreleased capabilities, metrics or dates.\n\nChanges:\n"
+      }
+    ]
+  }
+}

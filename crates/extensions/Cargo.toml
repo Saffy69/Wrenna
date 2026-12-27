@@ -1,0 +1,25 @@
+[package]
+name = "forge-extensions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Opt in to the fixed staging branch for local debug builds only.
+validation-catalog = []
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+rusqlite.workspace = true
+semver = { version = "1", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = { version = "0.11", default-features = false }
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+http = "1"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

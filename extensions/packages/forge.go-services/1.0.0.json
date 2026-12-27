@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.go-services",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "Go Service Patterns",
+    "description": "Propagate cancellation, wrap errors and exercise HTTP handlers entirely in memory.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "Go",
+    "readme": "Use godelay when a wait needs to end with its parent context. Use gowrap to carry a short operation name while keeping errors available to errors.Is.\n\nThe handler test uses net/http/httptest with a recorder. It covers both a successful read and a method rejection without opening a socket. The snippet declarations need the standard-library imports listed in their comments.",
+    "changelog": "Introduces context-aware waits, error wrapping, table tests and a recorder-based handler example."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Wait with context cancellation",
+        "language": "Go",
+        "prefix": "godelay",
+        "body": "// Imports: context, time.\nfunc waitFor(ctx context.Context, delay time.Duration) error {\n\ttimer := time.NewTimer(delay)\n\tdefer timer.Stop()\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn ctx.Err()\n\tcase <-timer.C:\n\t\treturn nil\n\t}\n}"
+      },
+      {
+        "title": "Wrap an operation error",
+        "language": "Go",
+        "prefix": "gowrap",
+        "body": "// Import: fmt.\nfunc wrapOperation(op string, err error) error {\n\tif err == nil {\n\t\treturn nil\n\t}\n\treturn fmt.Errorf(\"%s: %w\", op, err)\n}"
+      },
+      {
+        "title": "Run named table tests",
+        "language": "Go",
+        "prefix": "gocases",
+        "body": "// Imports: strings, testing.\nfunc TestTrim(t *testing.T) {\n\tfor _, tc := range []struct{ name, input, want string }{\n\t\t{\"blank\", \"  \", \"\"},\n\t\t{\"words\", \" go test \", \"go test\"},\n\t} {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tif got := strings.TrimSpace(tc.input); got != tc.want {\n\t\t\t\tt.Errorf(\"got %q, want %q\", got, tc.want)\n\t\t\t}\n\t\t})\n\t}\n}"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Exercise an HTTP handler in memory",
+        "name": "health_test.go",
+        "body": "package health\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc health(w http.ResponseWriter, r *http.Request) {\n\tif r.Method != http.MethodGet {\n\t\tw.Header().Set(\"Allow\", http.MethodGet)\n\t\tw.WriteHeader(http.StatusMethodNotAllowed)\n\t\treturn\n\t}\n\tw.WriteHeader(http.StatusNoContent)\n}\n\nfunc TestHealth(t *testing.T) {\n\tfor _, tc := range []struct {\n\t\tmethod string\n\t\tstatus int\n\t\tallow  string\n\t}{\n\t\t{http.MethodGet, http.StatusNoContent, \"\"},\n\t\t{http.MethodPost, http.StatusMethodNotAllowed, http.MethodGet},\n\t} {\n\t\tt.Run(tc.method, func(t *testing.T) {\n\t\t\trec := httptest.NewRecorder()\n\t\t\treq := httptest.NewRequest(tc.method, \"/health\", nil)\n\t\t\thealth(rec, req)\n\t\t\tif rec.Code != tc.status || rec.Header().Get(\"Allow\") != tc.allow {\n\t\t\t\tt.Errorf(\"status=%d Allow=%q\", rec.Code, rec.Header().Get(\"Allow\"))\n\t\t\t}\n\t\t})\n\t}\n}\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Trace cancellation paths",
+        "body": "Trace the lifetime of each goroutine, timer and channel in the Go code I provide. Describe what happens on success, cancellation, timeout and first error. Identify any wait that can outlive its caller, then suggest a small deterministic test without real network calls or arbitrary sleeps."
+      }
+    ]
+  }
+}

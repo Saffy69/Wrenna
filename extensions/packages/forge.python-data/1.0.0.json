@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.python-data",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "Python Data Notes",
+    "description": "Validate CSV headers, batch iterators and summarize measurements with Python’s standard library.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "Python",
+    "readme": "Designed for Python 3.10 and newer. Use pybatch to consume a generator a few items at a time. Use pycols to report absent CSV fields in a consistent order.\n\nThe measurement report starts with in-memory CSV data. It skips blank measurements, rejects non-finite values and shows the median for each station. Replace the sample with your own text when you are ready.",
+    "changelog": "Adds iterator batches, column checks, finite-number parsing and a small report with test data."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Batch an iterable without materializing it",
+        "language": "Python",
+        "prefix": "pybatch",
+        "body": "def batches(items, size: int):\n    from itertools import islice\n\n    if size < 1:\n        raise ValueError(\"size must be positive\")\n    iterator = iter(items)\n    while chunk := tuple(islice(iterator, size)):\n        yield chunk"
+      },
+      {
+        "title": "Report missing column names",
+        "language": "Python",
+        "prefix": "pycols",
+        "body": "def require_columns(fieldnames, required):\n    missing = set(required).difference(fieldnames or ())\n    if missing:\n        raise ValueError(\"Missing columns: \" + \", \".join(sorted(missing)))"
+      },
+      {
+        "title": "Parse an optional finite measurement",
+        "language": "Python",
+        "prefix": "pyfinite",
+        "body": "def measurement(raw: str) -> float | None:\n    from math import isfinite\n\n    if not raw.strip():\n        return None\n    value = float(raw)\n    if not isfinite(value):\n        raise ValueError(f\"Expected a finite measurement, got {raw!r}\")\n    return value"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Station medians from CSV text",
+        "name": "station_report.py",
+        "body": "import csv\nimport io\nimport math\nimport statistics\nfrom collections import defaultdict\n\n\ndef station_medians(source: str) -> dict[str, float]:\n    reader = csv.DictReader(io.StringIO(source, newline=\"\"))\n    if reader.fieldnames != [\"station\", \"value\"]:\n        raise ValueError(\"Expected station,value header\")\n    samples = defaultdict(list)\n    for row in reader:\n        name = row[\"station\"].strip()\n        if not name or row[\"value\"] is None or None in row:\n            raise ValueError(f\"Malformed row near line {reader.line_num}\")\n        raw = row[\"value\"].strip()\n        if not raw:\n            continue\n        value = float(raw)\n        if not math.isfinite(value):\n            raise ValueError(f\"Non-finite number near line {reader.line_num}\")\n        samples[name].append(value)\n    return {name: statistics.median(values) for name, values in samples.items()}\n\n\nif __name__ == \"__main__\":\n    demo = \"station,value\\nEast,12\\nWest,9\\nEast,14\\nWest,\\n\"\n    for name, value in sorted(station_medians(demo).items()):\n        print(f\"{name}: {value:g}\")\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Design malformed-input tests",
+        "body": "Using the Python parser and sample schema I provide, design a compact table of tests. Include missing and extra columns, quoted delimiters, zero, blank values, NaN and mixed line endings. For each case state the expected value or exception, and separate observed behavior from policy choices I still need to make."
+      }
+    ]
+  }
+}

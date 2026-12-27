@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.javascript-collections",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "JavaScript Collections",
+    "description": "Group records, preserve first occurrences and compare ordered collections in plain JavaScript.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "JavaScript",
+    "readme": "Use jsgroup to partition values by a computed key, or jsunique to retain the first value associated with each key. Both accept any iterable. Use jsequal for shallow, ordered comparisons of dense arrays with Object.is semantics.\n\nThe reconciliation module reports additions, removals and shared keys in input order. Duplicate keys are rejected explicitly.",
+    "changelog": "Adds three collection utilities and a standalone ES module for comparing record sets."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Group values by a computed key",
+        "language": "JavaScript",
+        "prefix": "jsgroup",
+        "body": "function groupBy(items, keyOf) {\n  const groups = new Map();\n  for (const item of items) {\n    const key = keyOf(item);\n    if (!groups.has(key)) groups.set(key, []);\n    groups.get(key).push(item);\n  }\n  return groups;\n}"
+      },
+      {
+        "title": "Keep the first record for each key",
+        "language": "JavaScript",
+        "prefix": "jsunique",
+        "body": "function uniqueBy(items, keyOf) {\n  const seen = new Set();\n  const result = [];\n  for (const item of items) {\n    const key = keyOf(item);\n    if (seen.has(key)) continue;\n    seen.add(key);\n    result.push(item);\n  }\n  return result;\n}"
+      },
+      {
+        "title": "Compare two dense arrays in order",
+        "language": "JavaScript",
+        "prefix": "jsequal",
+        "body": "function sameItems(left, right) {\n  return left.length === right.length &&\n    left.every((item, index) => Object.is(item, right[index]));\n}"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Reconcile two keyed collections",
+        "name": "reconcile.mjs",
+        "body": "function indexBy(items, keyOf) {\n  const records = new Map();\n  for (const item of items) {\n    const key = keyOf(item);\n    if (records.has(key)) throw new Error(\"Duplicate record key\");\n    records.set(key, item);\n  }\n  return records;\n}\n\nexport function reconcile(before, after, keyOf) {\n  const previous = indexBy(before, keyOf);\n  const current = indexBy(after, keyOf);\n  const added = [];\n  const removed = [];\n  const shared = [];\n\n  for (const [key, item] of current) {\n    if (previous.has(key)) shared.push([previous.get(key), item]);\n    else added.push(item);\n  }\n  for (const [key, item] of previous) {\n    if (!current.has(key)) removed.push(item);\n  }\n  return { added, removed, shared };\n}\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Check collection semantics",
+        "body": "Review the JavaScript collection code I provide. Explain how it treats duplicates, iteration order, object identity, NaN, signed zero and missing keys. Give minimal input and expected output for any surprising case, then estimate time and additional space in terms of input length and distinct keys."
+      }
+    ]
+  }
+}

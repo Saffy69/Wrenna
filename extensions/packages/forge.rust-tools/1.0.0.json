@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.rust-tools",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "Rust Field Kit",
+    "description": "Parse input, group records and test boundary cases with the Rust standard library.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "Rust",
+    "readme": "Use rsports to collect comma-separated port numbers with the first parse error preserved. Use rsfreq to count borrowed words without allocating a string for each key.\n\nOpen the line summary template for a complete program and two unit tests. It reads standard input and measures Unicode scalar values, so a combining mark counts separately.",
+    "changelog": "First edition with parsing, counting and table-driven tests, plus a standard-input example."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Parse a list of ports",
+        "language": "Rust",
+        "prefix": "rsports",
+        "body": "fn parse_ports(input: &str) -> Result<Vec<u16>, std::num::ParseIntError> {\n    input.split(',').map(|part| part.trim().parse()).collect()\n}"
+      },
+      {
+        "title": "Count borrowed words in sorted order",
+        "language": "Rust",
+        "prefix": "rsfreq",
+        "body": "fn word_counts(text: &str) -> std::collections::BTreeMap<&str, usize> {\n    let mut counts = std::collections::BTreeMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_default() += 1;\n    }\n    counts\n}"
+      },
+      {
+        "title": "Test a table of input cases",
+        "language": "Rust",
+        "prefix": "rscases",
+        "body": "#[test]\nfn trims_whitespace() {\n    for (input, expected) in [(\"\", \"\"), (\"  \", \"\"), (\" tea \", \"tea\"), (\"a b\", \"a b\")] {\n        assert_eq!(input.trim(), expected, \"input was {input:?}\");\n    }\n}"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Line summary with unit tests",
+        "name": "line_summary.rs",
+        "body": "use std::io::{self, BufRead};\n\nfn summarize(reader: impl BufRead) -> io::Result<(usize, usize)> {\n    let mut count = 0;\n    let mut longest = 0;\n    for line in reader.lines() {\n        count += 1;\n        longest = longest.max(line?.chars().count());\n    }\n    Ok((count, longest))\n}\n\nfn main() -> io::Result<()> {\n    let (lines, longest) = summarize(io::stdin().lock())?;\n    println!(\"{lines} lines, longest {longest} characters\");\n    Ok(())\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn empty_input() {\n        assert_eq!(summarize(&b\"\"[..]).unwrap(), (0, 0));\n    }\n\n    #[test]\n    fn counts_scalars_across_line_endings() {\n        let input = \"tea\\r\\ncafé\\n\".as_bytes();\n        assert_eq!(summarize(input).unwrap(), (2, 4));\n    }\n}\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Review ownership at API boundaries",
+        "body": "Review the Rust code I provide for unnecessary allocations and clones. For each example, explain who owns the data, whether a borrow would outlive its source and what a caller would need to change. Preserve the public API unless there is a measurable reason to change it. List a test for each proposed change."
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.typescript-models",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "TypeScript Boundaries",
+    "description": "Narrow unknown values, model asynchronous state and make union handling exhaustive.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "TypeScript",
+    "readme": "Use tsrecord before reading fields from an unknown object. Use tsstate to represent loading, failure and success as distinct cases. Add tsnever to catch missing switch cases during type checking.\n\nThe event decoder demonstrates a discriminated union under strict TypeScript. It accepts unknown input and returns a typed result without a type assertion.",
+    "changelog": "Includes three reusable declarations and an event decoder with explicit failure cases."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Narrow an unknown object",
+        "language": "TypeScript",
+        "prefix": "tsrecord",
+        "body": "function isRecord(value: unknown): value is Record<string, unknown> {\n  return typeof value === \"object\" && value !== null && !Array.isArray(value);\n}"
+      },
+      {
+        "title": "Declare a loading state union",
+        "language": "TypeScript",
+        "prefix": "tsstate",
+        "body": "type LoadState<T> =\n  | { status: \"idle\" }\n  | { status: \"loading\" }\n  | { status: \"ready\"; data: T }\n  | { status: \"failed\"; error: Error };"
+      },
+      {
+        "title": "Check exhaustiveness in a switch",
+        "language": "TypeScript",
+        "prefix": "tsnever",
+        "body": "function assertNever(value: never): never {\n  throw new Error(\"Unhandled case\");\n}"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Decode an incoming event",
+        "name": "decode-event.ts",
+        "body": "export type FeedEvent =\n  | { kind: \"added\"; id: string; title: string }\n  | { kind: \"removed\"; id: string };\n\nexport type DecodeResult =\n  | { ok: true; event: FeedEvent }\n  | { ok: false; reason: string };\n\nexport function decodeEvent(value: unknown): DecodeResult {\n  if (typeof value !== \"object\" || !value || Array.isArray(value)) {\n    return { ok: false, reason: \"Expected an object\" };\n  }\n  if (!(\"id\" in value) || typeof value.id !== \"string\" || !value.id.trim()) {\n    return { ok: false, reason: \"Missing event ID\" };\n  }\n  const id = value.id;\n  if (\"kind\" in value) {\n    if (value.kind === \"removed\") {\n      return { ok: true, event: { kind: \"removed\", id } };\n    }\n    if (value.kind === \"added\" && \"title\" in value && typeof value.title === \"string\") {\n      return { ok: true, event: { kind: \"added\", id, title: value.title } };\n    }\n  }\n  return { ok: false, reason: \"Unexpected event shape\" };\n}\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Check a narrowing function",
+        "body": "Review the TypeScript type guard or decoder I provide. Compare each condition with the exact claim its return type makes. Show one accepted and one rejected value for every variant, then identify counterexamples involving null, arrays, missing fields or inherited properties. Keep the suggested fix compatible with strict mode."
+      }
+    ]
+  }
+}

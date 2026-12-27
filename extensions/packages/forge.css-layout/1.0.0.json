@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "metadata": {
+    "id": "forge.css-layout",
+    "version": "1.0.0",
+    "min_forge": "1.0.0",
+    "name": "CSS Layout Studio",
+    "description": "Build responsive grids, readable text columns and visible keyboard focus with native CSS.",
+    "author": "FORGE contributors",
+    "license": "Apache-2.0",
+    "category": "CSS",
+    "readme": "Insert cssgrid for a grid whose columns collapse as space narrows. Use cssflow for vertical rhythm between direct siblings and cssfocus for a focus indicator that follows the current text color.\n\nThe reading layout reserves a center column for prose and room for wider figures. Modify the custom properties together, then check small windows, enlarged text and keyboard focus.",
+    "changelog": "Includes intrinsic layouts and a reading page with wide figures and a print style."
+  },
+  "contributions": {
+    "snippets": [
+      {
+        "title": "Auto-fit a responsive grid",
+        "language": "CSS",
+        "prefix": "cssgrid",
+        "body": ".grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));\n  gap: clamp(0.75rem, 2vw, 1.5rem);\n}"
+      },
+      {
+        "title": "Space adjacent blocks",
+        "language": "CSS",
+        "prefix": "cssflow",
+        "body": ".flow > * {\n  margin-block: 0;\n}\n\n.flow > * + * {\n  margin-block-start: var(--flow-space, 1em);\n}"
+      },
+      {
+        "title": "Show keyboard focus",
+        "language": "CSS",
+        "prefix": "cssfocus",
+        "body": ".control:focus-visible {\n  outline: 0.1875rem solid currentColor;\n  outline-offset: 0.25rem;\n}\n\n@media (forced-colors: active) {\n  .control:focus-visible {\n    outline-color: Highlight;\n  }\n}"
+      }
+    ],
+    "templates": [
+      {
+        "title": "Reading layout with wide figures",
+        "name": "reading-layout.css",
+        "body": ".article {\n  --measure: 68ch;\n  --gutter: clamp(1rem, 4vw, 3rem);\n  display: grid;\n  grid-template-columns:\n    [wide-start] minmax(var(--gutter), 1fr)\n    [text-start] minmax(0, var(--measure)) [text-end]\n    minmax(var(--gutter), 1fr) [wide-end];\n  row-gap: 1.25rem;\n  line-height: 1.6;\n  overflow-wrap: anywhere;\n}\n\n.article > * {\n  grid-column: text;\n  margin: 0;\n  min-inline-size: 0;\n}\n\n.article > .wide {\n  grid-column: wide;\n  justify-self: center;\n  max-inline-size: 100%;\n}\n\n.article img {\n  display: block;\n  max-inline-size: 100%;\n  block-size: auto;\n}\n\n.article pre {\n  overflow: auto;\n}\n\n@media print {\n  .article {\n    display: block;\n  }\n\n  .article > * + * {\n    margin-block-start: 1em;\n  }\n\n  .article pre {\n    white-space: pre-wrap;\n  }\n}\n"
+      }
+    ],
+    "prompts": [
+      {
+        "title": "Review a responsive layout",
+        "body": "Review the CSS and markup I provide for intrinsic sizing and accessibility. Predict what happens at a 320 CSS pixel viewport, at 200% text size, in right-to-left layout and when a long unbroken identifier is present. Identify the rule responsible for each issue and propose a minimal change with a browser check."
+      }
+    ]
+  }
+}

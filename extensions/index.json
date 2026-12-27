@@ -1,0 +1,334 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "extensions": [
+    {
+      "metadata": {
+        "id": "forge.css-layout",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "CSS Layout Studio",
+        "description": "Build responsive grids, readable text columns and visible keyboard focus with native CSS.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "CSS",
+        "readme": "Insert cssgrid for a grid whose columns collapse as space narrows. Use cssflow for vertical rhythm between direct siblings and cssfocus for a focus indicator that follows the current text color.\n\nThe reading layout reserves a center column for prose and room for wider figures. Modify the custom properties together, then check small windows, enlarged text and keyboard focus.",
+        "changelog": "Includes intrinsic layouts and a reading page with wide figures and a print style."
+      },
+      "bytes": 3126,
+      "sha256": "bdd92338a5b5f087382243a1691a8a069d4058c22647de2bd935d2daf4c1a874",
+      "snippets": [
+        {
+          "title": "Auto-fit a responsive grid",
+          "language": "CSS",
+          "prefix": "cssgrid"
+        },
+        {
+          "title": "Space adjacent blocks",
+          "language": "CSS",
+          "prefix": "cssflow"
+        },
+        {
+          "title": "Show keyboard focus",
+          "language": "CSS",
+          "prefix": "cssfocus"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Reading layout with wide figures",
+          "name": "reading-layout.css"
+        }
+      ],
+      "prompts": [
+        "Review a responsive layout"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.go-services",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "Go Service Patterns",
+        "description": "Propagate cancellation, wrap errors and exercise HTTP handlers entirely in memory.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "Go",
+        "readme": "Use godelay when a wait needs to end with its parent context. Use gowrap to carry a short operation name while keeping errors available to errors.Is.\n\nThe handler test uses net/http/httptest with a recorder. It covers both a successful read and a method rejection without opening a socket. The snippet declarations need the standard-library imports listed in their comments.",
+        "changelog": "Introduces context-aware waits, error wrapping, table tests and a recorder-based handler example."
+      },
+      "bytes": 3578,
+      "sha256": "09f0c7a45320ece73dc846ec6c6d57c49c6951ca25cfebd5d6a6463853e4b195",
+      "snippets": [
+        {
+          "title": "Wait with context cancellation",
+          "language": "Go",
+          "prefix": "godelay"
+        },
+        {
+          "title": "Wrap an operation error",
+          "language": "Go",
+          "prefix": "gowrap"
+        },
+        {
+          "title": "Run named table tests",
+          "language": "Go",
+          "prefix": "gocases"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Exercise an HTTP handler in memory",
+          "name": "health_test.go"
+        }
+      ],
+      "prompts": [
+        "Trace cancellation paths"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.javascript-collections",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "JavaScript Collections",
+        "description": "Group records, preserve first occurrences and compare ordered collections in plain JavaScript.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "JavaScript",
+        "readme": "Use jsgroup to partition values by a computed key, or jsunique to retain the first value associated with each key. Both accept any iterable. Use jsequal for shallow, ordered comparisons of dense arrays with Object.is semantics.\n\nThe reconciliation module reports additions, removals and shared keys in input order. Duplicate keys are rejected explicitly.",
+        "changelog": "Adds three collection utilities and a standalone ES module for comparing record sets."
+      },
+      "bytes": 3271,
+      "sha256": "0949344acae840ad857e016ca8186c2ee783e455f6b8ea81d25f13fa6b403401",
+      "snippets": [
+        {
+          "title": "Group values by a computed key",
+          "language": "JavaScript",
+          "prefix": "jsgroup"
+        },
+        {
+          "title": "Keep the first record for each key",
+          "language": "JavaScript",
+          "prefix": "jsunique"
+        },
+        {
+          "title": "Compare two dense arrays in order",
+          "language": "JavaScript",
+          "prefix": "jsequal"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Reconcile two keyed collections",
+          "name": "reconcile.mjs"
+        }
+      ],
+      "prompts": [
+        "Check collection semantics"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.markdown-team",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "Markdown Project Notes",
+        "description": "Capture decisions, write reproducible issue reports and prepare handoffs in Markdown.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "Markdown",
+        "readme": "Start with a decision record when a design has several viable options. Use the issue report to specify the smallest reproducible case without sharing private data.\n\nInsert mdtrade when you need an options table, mdverify for repeatable checks or mdhandoff to record what the next person needs to do. Each field is ordinary editable Markdown.",
+        "changelog": "Includes two document starters, an options table, a verification checklist and a handoff section."
+      },
+      "bytes": 3447,
+      "sha256": "2d7806292237c8dc30bd9dc5cd1323d7e27343cf84e0602158191883ea329597",
+      "snippets": [
+        {
+          "title": "Compare options in a table",
+          "language": "Markdown",
+          "prefix": "mdtrade"
+        },
+        {
+          "title": "Add a verification checklist",
+          "language": "Markdown",
+          "prefix": "mdverify"
+        },
+        {
+          "title": "Add a handoff section",
+          "language": "Markdown",
+          "prefix": "mdhandoff"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Architecture decision record",
+          "name": "decision.md"
+        },
+        {
+          "title": "Minimal issue report",
+          "name": "issue.md"
+        }
+      ],
+      "prompts": [
+        "Edit a decision record"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.python-data",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "Python Data Notes",
+        "description": "Validate CSV headers, batch iterators and summarize measurements with Python’s standard library.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "Python",
+        "readme": "Designed for Python 3.10 and newer. Use pybatch to consume a generator a few items at a time. Use pycols to report absent CSV fields in a consistent order.\n\nThe measurement report starts with in-memory CSV data. It skips blank measurements, rejects non-finite values and shows the median for each station. Replace the sample with your own text when you are ready.",
+        "changelog": "Adds iterator batches, column checks, finite-number parsing and a small report with test data."
+      },
+      "bytes": 3758,
+      "sha256": "d4ab0d4893465fb2080841132b67656a5d27fd5bb22ee20752fa519e6e4a464a",
+      "snippets": [
+        {
+          "title": "Batch an iterable without materializing it",
+          "language": "Python",
+          "prefix": "pybatch"
+        },
+        {
+          "title": "Report missing column names",
+          "language": "Python",
+          "prefix": "pycols"
+        },
+        {
+          "title": "Parse an optional finite measurement",
+          "language": "Python",
+          "prefix": "pyfinite"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Station medians from CSV text",
+          "name": "station_report.py"
+        }
+      ],
+      "prompts": [
+        "Design malformed-input tests"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.review-lab",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "Review Lab",
+        "description": "Draft focused code reviews, regression tests, migration checks and release notes from evidence you choose.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "Review",
+        "readme": "Choose a draft and add a small diff or redacted example yourself. Each draft asks for concrete evidence, names uncertainty and limits the review to the material you provide. Review and edit the text before sending it.\n\nUse the review worksheet to track findings and follow-up checks. Start with the smallest changed behavior and record an expected outcome for every test.",
+        "changelog": "Five review drafts cover correctness, regressions, migrations, performance and release notes. Includes a Markdown worksheet."
+      },
+      "bytes": 3816,
+      "sha256": "c38a8dd6a2133ad40d754b373be7b3015c60f0c2c5e8186b7bde3e999eda7aeb",
+      "snippets": [],
+      "templates": [
+        {
+          "title": "Code review worksheet",
+          "name": "review.md"
+        }
+      ],
+      "prompts": [
+        "Find correctness regressions",
+        "Design a regression test",
+        "Plan a reversible data migration",
+        "Evaluate a performance claim",
+        "Draft evidence-based release notes"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.rust-tools",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "Rust Field Kit",
+        "description": "Parse input, group records and test boundary cases with the Rust standard library.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "Rust",
+        "readme": "Use rsports to collect comma-separated port numbers with the first parse error preserved. Use rsfreq to count borrowed words without allocating a string for each key.\n\nOpen the line summary template for a complete program and two unit tests. It reads standard input and measures Unicode scalar values, so a combining mark counts separately.",
+        "changelog": "First edition with parsing, counting and table-driven tests, plus a standard-input example."
+      },
+      "bytes": 3262,
+      "sha256": "4f606d8631f1fbd5e17de7be9f6f0e17da2bc7ec0bfe678ff3bd271e950d9c7c",
+      "snippets": [
+        {
+          "title": "Parse a list of ports",
+          "language": "Rust",
+          "prefix": "rsports"
+        },
+        {
+          "title": "Count borrowed words in sorted order",
+          "language": "Rust",
+          "prefix": "rsfreq"
+        },
+        {
+          "title": "Test a table of input cases",
+          "language": "Rust",
+          "prefix": "rscases"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Line summary with unit tests",
+          "name": "line_summary.rs"
+        }
+      ],
+      "prompts": [
+        "Review ownership at API boundaries"
+      ]
+    },
+    {
+      "metadata": {
+        "id": "forge.typescript-models",
+        "version": "1.0.0",
+        "min_forge": "1.0.0",
+        "name": "TypeScript Boundaries",
+        "description": "Narrow unknown values, model asynchronous state and make union handling exhaustive.",
+        "author": "FORGE contributors",
+        "license": "Apache-2.0",
+        "category": "TypeScript",
+        "readme": "Use tsrecord before reading fields from an unknown object. Use tsstate to represent loading, failure and success as distinct cases. Add tsnever to catch missing switch cases during type checking.\n\nThe event decoder demonstrates a discriminated union under strict TypeScript. It accepts unknown input and returns a typed result without a type assertion.",
+        "changelog": "Includes three reusable declarations and an event decoder with explicit failure cases."
+      },
+      "bytes": 3279,
+      "sha256": "72f4ed29c35f5e2ec5e03e054eadd6ac39602e315880b87729d447dd1ee51b11",
+      "snippets": [
+        {
+          "title": "Narrow an unknown object",
+          "language": "TypeScript",
+          "prefix": "tsrecord"
+        },
+        {
+          "title": "Declare a loading state union",
+          "language": "TypeScript",
+          "prefix": "tsstate"
+        },
+        {
+          "title": "Check exhaustiveness in a switch",
+          "language": "TypeScript",
+          "prefix": "tsnever"
+        }
+      ],
+      "templates": [
+        {
+          "title": "Decode an incoming event",
+          "name": "decode-event.ts"
+        }
+      ],
+      "prompts": [
+        "Check a narrowing function"
+      ]
+    }
+  ]
+}
