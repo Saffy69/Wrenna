@@ -2,4 +2,6 @@
 *.png binary
 *.ttf binary
 *.webp binary
+# Keep third-party license notices byte-for-byte, including their original spacing.
+assets/fonts/*-OFL.txt -text -whitespace
 scripts/notices/*.txt -text -whitespace
