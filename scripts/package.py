@@ -1,0 +1,271 @@
+"""Package the native release build, verify a clean extraction and optionally smoke-test it."""
+
+import argparse
+import mmap
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+from package_archive import make_archive, sha256
+from package_licenses import write_licenses
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BRAND = ROOT / "assets/appearance/forge.png"
+TARGETS = {
+    "x86_64-unknown-linux-gnu": "linux-x86_64",
+    "aarch64-unknown-linux-gnu": "linux-arm64",
+    "x86_64-apple-darwin": "macos-x86_64",
+    "aarch64-apple-darwin": "macos-arm64",
+    "x86_64-pc-windows-msvc": "windows-x86_64",
+}
+MAC_EXECUTABLE = "FORGE.app/Contents/MacOS/forge"
+GUIDES = {"LICENSE", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
+LICENSES = {
+    "Inter-OFL.txt", "JetBrainsMono-OFL.txt", "Rust-library.html",
+    "Crates.txt", "Notices.txt", "Declared-only.txt",
+}
+
+
+def run_text(*args):
+    return subprocess.check_output(
+        args, cwd=ROOT, encoding="utf-8", env={**os.environ, "LC_ALL": "C"}
+    ).strip()
+
+
+def matches_target(data, platform):
+    """Check the executable header before labeling the archive with rustc's host."""
+    if len(data) < 64:
+        return False
+    system, cpu = platform.split("-")
+    if system == "linux":
+        machine = {"x86_64": 62, "arm64": 183}[cpu]
+        kind, arch = struct.unpack_from("<HH", data, 16)
+        return data[:6] == b"\x7fELF\x02\x01" and kind in (2, 3) and arch == machine
+    if system == "macos":
+        machine = {"x86_64": 0x01000007, "arm64": 0x0100000C}[cpu]
+        return struct.unpack_from("<II4xI", data) == (0xFEEDFACF, machine, 2)
+    pe = struct.unpack_from("<I", data, 60)[0]
+    return (
+        data[:2] == b"MZ"
+        and 64 <= pe <= len(data) - 26
+        and data[pe : pe + 6] == b"PE\x00\x00\x64\x86"
+        and struct.unpack_from("<H", data, pe + 22)[0] & 0x2002 == 0x0002  # executable, no DLL
+        and data[pe + 24 : pe + 26] == b"\x0b\x02"
+    )
+
+
+def private_path(data):
+    # Stock hosted runner paths contain no developer names.
+    allowed = {b"runner", b"runneradmin", b"Public", b"Shared"}
+    # /build/home/ is the destination of the release build's --remap-path-prefix.
+    pattern = rb"(?:/build/home/|(?:/home/|/Users/|\\Users\\)([^\\/\x00:\r\n]{1,128})[\\/])"
+    for match in re.finditer(pattern, data):
+        if match[1] and match[1] not in allowed:
+            return True
+    home = Path.home()
+    if home.parent != home and home.name.encode() not in allowed:
+        for prefix in (str(home) + os.sep, home.as_posix() + "/"):
+            if data.find(prefix.encode()) >= 0 or data.find(prefix.encode("utf-16-le")) >= 0:
+                return True
+    return False
+
+
+def embedded_files():
+    # Match crates/ui/build.rs, shell/design.rs and sample.rs. Ignore local
+    # editor files and build outputs that aren't part of the installed sample.
+    assets = ROOT / "assets"
+    sample = ROOT / "examples/Sierra"
+    for name in (
+        "Inter-Regular", "Inter-Medium", "Inter-SemiBold", "Inter-Bold", "JetBrainsMono-Regular",
+    ):
+        yield assets / "fonts" / f"{name}.ttf"
+    for index in range(7):
+        yield assets / f"person{index}.png"
+    for folder in ("appearance", "icons", "symbols"):
+        for path in (assets / folder).iterdir():
+            if path.suffix in {".svg", ".png", ".webp"} and not path.name.endswith("-inlay.svg"):
+                yield path
+    for name in (
+        "Cargo.toml", "README.md", ".gitignore", "sierra.json",
+        "assets/alpine.webp", "assets/alpine-night.webp",
+        "src/main.rs", "src/trails.rs", "src/TrailMap.tsx", "src/theme.css", "src/profile.ts",
+        "tests/routes.rs",
+    ):
+        yield sample / name
+
+
+def check_binary(binary, platform):
+    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if not matches_target(data, platform):
+            raise ValueError(f"Expected a native {platform} executable")
+        if private_path(data):
+            raise ValueError("Embedded personal path found. Rebuild with source paths remapped.")
+        embedded = list(embedded_files())
+        for asset in embedded:
+            if data.find(asset.read_bytes()) < 0:
+                raise ValueError(f"Missing embedded resource {asset.relative_to(ROOT)}")
+        print(f"Verified {len(embedded)} embedded fonts, artwork and Sierra files", flush=True)
+
+
+def mac_bundle(root, binary, version):
+    app = root / "FORGE.app"
+    contents = app / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    (contents / "Resources").mkdir()
+    shutil.copyfile(binary, root / MAC_EXECUTABLE)
+    (root / MAC_EXECUTABLE).chmod(0o755)
+    info = {
+        "CFBundleIdentifier": "dev.forge.ide",
+        "CFBundleName": "FORGE",
+        "CFBundleDisplayName": "FORGE",
+        "CFBundleExecutable": "forge",
+        "CFBundleIconFile": "FORGE.icns",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+        "NSHighResolutionCapable": True,
+        "NSLocalNetworkUsageDescription": "Connect with teammates on your network in Live Sessions.",
+    }
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    icons = root.parent / "FORGE.iconset"
+    icons.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = str(size * scale)
+            name = icons / f"icon_{size}x{size}{suffix}.png"
+            run_text("sips", "-z", pixels, pixels, BRAND, "--out", name)
+    run_text("iconutil", "-c", "icns", icons, "-o", contents / "Resources/FORGE.icns")
+    # Ad hoc only. Sign the staged copy and verify the bundle again after extraction.
+    run_text("codesign", "--force", "--sign", "-", "--timestamp=none", app)
+    run_text("codesign", "--verify", "--strict", app)
+
+
+def build_details(version, revision, target, binary):
+    lines = [f"FORGE {version}", f"Target {target}"]
+    if revision:
+        lines.append(f"Commit {revision}")
+    lines += [
+        run_text("rustc", "-V"), run_text("cargo", "-V"),
+        f"Cargo.lock SHA-256  {sha256(ROOT / 'Cargo.lock')}",
+    ]
+    if "linux" in target:
+        elf = run_text("readelf", "--wide", "--dynamic", "--version-info", binary)
+        libraries = sorted(set(re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", elf)))
+        versions = re.findall(r"GLIBC_([0-9.]+)", elf)
+        highest = max(versions, key=lambda v: tuple(map(int, v.split("."))))
+        lines += ["", f"Highest glibc symbol version {highest}", "Direct dependencies", *libraries]
+    if "apple" in target:
+        lines.append("The app uses a local ad hoc signature. No Developer ID signing or notarization.")
+    return "\n".join(lines) + "\n"
+
+
+def stage(root, binary, target, version, revision):
+    root.mkdir()
+    platform = TARGETS[target]
+    system = platform.split("-")[0]
+    files = GUIDES | {"README.md", "BUILD.txt"} | {f"licenses/{name}" for name in LICENSES}
+    for name in GUIDES:
+        (root / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / name, root / name)
+    write_licenses(ROOT, root / "licenses", target, version)
+    if system == "macos":
+        executable = MAC_EXECUTABLE
+        mac_bundle(root, binary, version)
+        files |= {
+            "FORGE.app/Contents/Info.plist",
+            "FORGE.app/Contents/Resources/FORGE.icns",
+            "FORGE.app/Contents/_CodeSignature/CodeResources",
+        }
+    else:
+        executable = "forge.exe" if system == "windows" else "forge"
+        shutil.copyfile(binary, root / executable)
+        (root / executable).chmod(0o755)
+    files.add(executable)
+    check_binary(root / executable, platform)
+
+    details = build_details(version, revision, target, root / executable)
+    (root / "BUILD.txt").write_text(details, encoding="utf-8", newline="\n")
+    launch = {"linux": "./forge", "windows": r".\forge.exe", "macos": "./" + MAC_EXECUTABLE}[system]
+    readme = f"""# FORGE {version} · {platform}
+
+From the extracted folder, run `{launch}` to open FORGE. Press **F1** for shortcuts.
+Run `{launch} --sierra` to try a private copy of the example. FORGE keeps your edits.
+
+The [workbench guide](docs/WORKBENCH.md) covers projects and tools.
+Read [Live Sessions](docs/LIVE_SESSIONS.md) before sharing history or files with others.
+Local history and exports are stored in plain text.
+
+See [build details](BUILD.txt), the [FORGE license](LICENSE), [dependencies](licenses/Crates.txt),
+[notices](licenses/Notices.txt) and [declared licenses](licenses/Declared-only.txt).
+SHA256SUMS covers the files in this folder.
+"""
+    (root / "README.md").write_text(readme, encoding="utf-8", newline="\n")
+    return executable, files
+
+
+def package(args):
+    target = re.search(r"^host: (\S+)$", run_text("rustc", "-vV"), re.M)[1]
+    if target not in TARGETS:
+        raise ValueError(f"Unsupported Rust host {target}")
+    with (ROOT / "Cargo.toml").open("rb") as stream:
+        version = tomllib.load(stream)["workspace"]["package"]["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Expected a numeric major.minor.patch release version")
+    if args.revision and not re.fullmatch(r"[0-9a-f]{40}", args.revision):
+        raise ValueError("Expected a full Git commit SHA")
+    platform = TARGETS[target]
+    binary = args.binary or ROOT / "target/release" / ("forge.exe" if "windows" in target else "forge")
+    binary = binary.resolve(strict=True)
+    name = f"forge-{version}-{platform}"
+    filename = name + (".tar.gz" if "linux" in target else ".zip")
+    out = args.output_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    extract = args.extract_dir.resolve() if args.extract_dir else out
+    extract.mkdir(parents=True, exist_ok=True)
+    for path in (out / filename, out / (filename + ".sha256"), extract / name):
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Choose a fresh output location for {path.name}")
+
+    with (
+        tempfile.TemporaryDirectory(dir=out) as build,
+        tempfile.TemporaryDirectory(dir=extract, prefix="Forge check ") as clean,
+    ):
+        root, archive = Path(build) / name, Path(build) / filename
+        unpacked = Path(clean) / name
+        executable, files = stage(root, binary, target, version, args.revision)
+        sidecar = make_archive(archive, root, executable, files, unpacked)
+        if "apple" in target:
+            run_text("codesign", "--verify", "--strict", unpacked / "FORGE.app")
+        elif sha256(binary) != sha256(unpacked / executable):
+            raise ValueError("Extracted executable differs from the native build")
+        if not os.access(unpacked / executable, os.X_OK):
+            raise ValueError("Extracted binary is not executable")
+        print("Verified archive, extracted files and executable", flush=True)
+        if args.smoke:
+            subprocess.run([sys.executable, ROOT / "scripts/smoke.py", unpacked / executable], check=True)
+        if args.extract_dir:
+            unpacked.rename(extract / name)
+            print(f"Extracted executable {extract / name / executable}")
+        archive.rename(out / filename)
+        sidecar.rename(out / sidecar.name)
+        print((out / sidecar.name).read_text(encoding="ascii").strip())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="Native executable (default target/release/forge[.exe])")
+    parser.add_argument("--revision", default=os.getenv("GITHUB_SHA"), help="Full Git SHA (default GITHUB_SHA)")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "target/packages", help="Archive and checksum folder")
+    parser.add_argument("--extract-dir", type=Path, help="Keep the verified folder below this directory")
+    parser.add_argument("--smoke", action="store_true", help="Run scripts/smoke.py on the verified extraction")
+    package(parser.parse_args())
