@@ -28,14 +28,19 @@ jobs:
         include:
           - platform: Linux x86_64
             os: ubuntu-22.04
+            target: linux-x86_64
           - platform: Linux ARM64
             os: ubuntu-24.04-arm
+            target: linux-arm64
           - platform: macOS Apple silicon
             os: macos-15
+            target: macos-arm64
           - platform: macOS Intel
             os: macos-15-intel
+            target: macos-x86_64
           - platform: Windows x86_64
             os: windows-2025
+            target: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -45,12 +50,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Test the native packaging scripts
+        run: python scripts/checked.py python -B scripts/test_package.py -v
       - name: Install Linux build and display dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang cmake libclang-dev lld pkg-config libssl-dev \
+            binutils build-essential clang cmake libclang-dev lld pkg-config libssl-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxi-dev libx11-dev \
             libvulkan1 mesa-vulkan-drivers xvfb xauth fonts-dejavu-core
@@ -76,6 +83,11 @@ jobs:
         run: python scripts/checked.py cargo build --release --locked -p forge-desktop
       - name: Run workspace tests
         run: python scripts/checked.py cargo test --release --workspace --locked --no-fail-fast
+      - name: Test the Live Sessions attachment limit
+        # Reuse the workspace test binaries and select only the local capacity test.
+        run: >-
+          python scripts/checked.py cargo test --release --workspace --lib --locked --offline
+          -- --ignored --exact sync::tests::capacity::large_guest_attachments_then_byte_limit_then_small_post
       - name: Check workspace warnings
         if: "!cancelled() && steps.build.outcome == 'success'"
         run: python scripts/checked.py cargo clippy --release --workspace --locked --all-targets -- -D warnings
@@ -88,3 +100,38 @@ jobs:
       - name: Check startup, storage and restart on Windows
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows'"
         run: python scripts/checked.py python scripts/smoke.py target/release/forge.exe
+      - name: Package and test the extracted desktop on X11
+        if: success() && runner.os == 'Linux'
+        run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python -B scripts/package.py --smoke
+      - name: Package and test the extracted desktop on macOS or Windows
+        if: success() && runner.os != 'Linux'
+        run: python scripts/checked.py python -B scripts/package.py --smoke
+      - name: Verify the archive and checksum before upload
+        # The upload action only fails for missing files if no paths match.
+        shell: bash
+        env:
+          PACKAGE_TARGET: ${{ matrix.target }}
+        run: |
+          python scripts/checked.py python -B - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.package_archive import checksums
+
+          folder = Path("target/packages")
+          target = os.environ["PACKAGE_TARGET"]
+          extension = "tar.gz" if target.startswith("linux-") else "zip"
+          [archive] = folder.glob(f"forge-*-{target}.{extension}")
+          sidecar = folder / (archive.name + ".sha256")
+          if set(folder.iterdir()) != {archive, sidecar}:
+              raise ValueError("Expected one native archive and its checksum")
+          if sidecar.read_bytes() != checksums(folder, [archive.name]):
+              raise ValueError("Archive checksum mismatch")
+          PY
+      - name: Save the verified desktop test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forge-${{ matrix.target }}-test-${{ github.run_attempt }}
+          path: target/packages/forge-*-${{ matrix.target }}.*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
