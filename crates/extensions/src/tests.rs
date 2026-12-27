@@ -368,21 +368,42 @@ fn stale_writers_and_cancellation_cannot_resurrect_removed_extensions() {
 
 #[test]
 fn concurrent_writes_allow_only_one_snapshot_to_commit() {
-    let (_dir, registry) = setup();
-    let handles = [RUST, PYTHON].map(|id| {
-        let window = registry.clone();
-        std::thread::spawn(move || window.apply(Some(id), &bytes(id), || false))
-    });
-    let results = handles.map(|handle| handle.join().unwrap());
-    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| matches!(r, Err(Error::Stale)))
-            .count(),
-        1
-    );
-    assert_eq!(registry.reload().unwrap().enabled().count(), 1);
+    for round in 0..12 {
+        let (dir, registry) = setup();
+        let other = if round % 2 == 0 {
+            registry.clone()
+        } else {
+            Registry::open(dir.path()).unwrap()
+        };
+        let ready = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let handles = [(&registry, RUST), (&other, PYTHON)].map(|(window, id)| {
+                let package = bytes(id);
+                let start = &ready;
+                scope.spawn(move || {
+                    start.wait();
+                    window
+                        .apply(Some(id), &package, || false)
+                        .map(|r| r.generation)
+                })
+            });
+            handles.map(|handle| handle.join().unwrap())
+        });
+        let [a, b] = &results;
+        assert!(
+            matches!(
+                (a, b),
+                (Ok(_), Err(Error::Stale)) | (Err(Error::Stale), Ok(_))
+            ),
+            "Round {round} expected one commit and one stale writer, got {results:?}"
+        );
+        let fresh = registry.reload().unwrap();
+        assert_eq!(fresh.generation, registry.generation + 1);
+        assert_eq!(fresh.enabled().count(), 1);
+        for (result, id) in results.iter().zip([RUST, PYTHON]) {
+            assert_eq!(fresh.entry(id).unwrap().enabled(), result.is_ok());
+        }
+    }
 }
 
 #[test]

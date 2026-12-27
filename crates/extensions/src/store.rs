@@ -23,11 +23,28 @@ pub(crate) enum Change<'a> {
     Remove(&'a str),
 }
 
+fn file_metadata(path: &Path) -> io::Result<fs::Metadata> {
+    // A concurrent Windows writer can hold the rollback journal exclusively
+    // or mark it for deletion. This check runs before SQLite's busy timeout.
+    // Recheck the path after a short wait, never treat an error as permission
+    // to follow a link, and never replay a transaction.
+    #[cfg(windows)]
+    for millis in [5, 10, 20, 40, 80, 160] {
+        match fs::symlink_metadata(path) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33 | 303)) => {
+                std::thread::sleep(Duration::from_millis(millis));
+            }
+            result => return result,
+        }
+    }
+    fs::symlink_metadata(path)
+}
+
 fn database(path: &Path, write: bool) -> Result<Option<Connection>> {
     for suffix in ["", "-journal", "-shm", "-wal"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
-        match fs::symlink_metadata(file) {
+        match file_metadata(Path::new(&file)) {
             Ok(meta) if !meta.is_file() => {
                 return Err(Error::Invalid("unsafe extension storage path"));
             }
