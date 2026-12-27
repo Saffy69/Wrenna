@@ -186,6 +186,9 @@ fn conflict(
         return Some("Reserved by macOS.".into());
     }
     let chord = key.unparse(os);
+    if os == OperatingSystem::Windows && chord == "alt-f4" {
+        return Some("Reserved by Windows.".into());
+    }
     if let Some(other) = prefs
         .custom
         .iter()
@@ -585,6 +588,7 @@ mod tests {
             }
         }
         for chord in [
+            "cmd-q",
             "cmd-tab",
             "cmd-shift-tab",
             "cmd-space",
@@ -607,6 +611,18 @@ mod tests {
             assert_eq!(editor_binding(&key, Windows, Keymap::VsCode), None);
             assert_eq!(editor_binding(&key, Linux, Keymap::VsCode), None);
         }
+    }
+
+    #[test]
+    fn windows_close_is_reserved_even_for_legacy_shortcuts() {
+        let os = OperatingSystem::Windows;
+        let blocked = |key| {
+            let stroke = Keystroke::parse_with_os(key, os).unwrap();
+            conflict(&KeyboardPreferences::default(), "editor.save", &stroke, os).is_some()
+        };
+        assert!(blocked("alt-f4"));
+        assert!(!blocked("f4"));
+        assert!(!blocked("ctrl-f4"));
     }
 
     #[test]

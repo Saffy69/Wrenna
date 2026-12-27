@@ -60,10 +60,12 @@ impl ForgeShell {
                 .collect();
         }
         let q = self.ui.draft.trim().to_lowercase();
+        let tab_query = navigation::path_key(&q);
         let tabs = || {
             self.workspace.tabs.iter().enumerate().filter_map(|(i, t)| {
                 let path = t.path.display().to_string();
-                path.to_lowercase().contains(&q).then(|| Choice {
+                let key = navigation::path_key(&path).to_lowercase();
+                key.contains(tab_query.as_ref()).then(|| Choice {
                     label: path,
                     detail: match (t.dirty, t.scratch, i == self.workspace.current_index()) {
                         (true, true, _) => "Unsaved scratch",

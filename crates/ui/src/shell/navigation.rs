@@ -12,6 +12,16 @@ use std::{
 const FILE_LIMIT: usize = 30_000;
 const SYMBOL_LIMIT: usize = 2_000;
 
+/// Accept repository-style and native paths in Windows searches. Keep the
+/// original path for display and opening. On Unix a backslash is a filename byte.
+pub(super) fn path_key(key: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && key.contains('\\') {
+        key.replace('\\', "/").into()
+    } else {
+        key.into()
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Destination {
     File(PathBuf),
@@ -30,7 +40,7 @@ impl Entry {
     fn file(path: PathBuf) -> Self {
         let label = path.display().to_string();
         Self {
-            key: label.to_lowercase(),
+            key: path_key(&label).to_lowercase(),
             label,
             detail: "File".into(),
             target: Destination::File(path),
@@ -67,19 +77,20 @@ impl Navigator {
         }
         self.query = Some(draft.to_owned());
         let q = draft.trim().to_lowercase();
+        let file_query = path_key(&q);
         let mut groups: [Vec<usize>; 4] = Default::default();
         for (i, item) in self.entries.iter().enumerate() {
             let key = &item.key;
-            let name = match item.target {
-                Destination::File(_) => key.rsplit(std::path::is_separator).next(),
-                Destination::Code(_) => key.rsplit('/').next(),
-            }
-            .unwrap_or(key);
+            let q = match item.target {
+                Destination::File(_) => file_query.as_ref(),
+                Destination::Code(_) => q.as_str(),
+            };
+            let name = key.rsplit('/').next().unwrap_or(key);
             let rank = if q.is_empty() || name == q {
                 0
-            } else if name.starts_with(&q) {
+            } else if name.starts_with(q) {
                 1
-            } else if key.contains(&q) {
+            } else if key.contains(q) {
                 2
             } else {
                 let mut letters = key.chars();
@@ -481,6 +492,19 @@ mod tests {
         for (entry, expected) in nav.visible().zip([exact, prefix]) {
             assert_eq!(entry.label, expected.display().to_string());
             assert!(matches!(&entry.target, Destination::File(path) if path == &expected));
+        }
+    }
+
+    #[test]
+    fn repository_paths_match_native_file_names_without_changing_the_target() {
+        let path = Path::new("src").join("UI").join("Ä.rs");
+        let mut nav = Navigator::default();
+        nav.entries.push(Entry::file(path.clone()));
+        for query in ["src/ui/ä", "SR/U/Ä", &path.to_string_lossy()] {
+            nav.filter(query);
+            let entry = nav.visible().next().expect("nested file");
+            assert_eq!(entry.label, path.to_string_lossy());
+            assert!(matches!(&entry.target, Destination::File(p) if *p == path));
         }
     }
 
