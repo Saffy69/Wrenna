@@ -138,3 +138,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  release-check:
+    name: Verify release assets
+    if: github.event_name == 'push'
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the complete set of uploaded native packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'forge-*-test-*' --dir incoming
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          python3 -B scripts/checked.py python3 -B scripts/release_assets.py incoming release "v$version" "$GITHUB_SHA"
+          cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"

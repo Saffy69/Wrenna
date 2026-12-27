@@ -1,0 +1,52 @@
+name: Publish FORGE 1.0.0
+
+# This release is triggered only by the maintainer's explicit v1.0.0 tag.
+on:
+  push:
+    tags: [v1.0.0]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-v1.0.0
+
+jobs:
+  publish:
+    name: Publish verified main packages
+    if: github.repository == 'Saffy69/forge' && github.ref == 'refs/tags/v1.0.0' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a successful desktop run on main for this exact commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f status=success \
+            --jq '.workflow_runs[0].id')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "run=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download and check the test artifacts without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.source.outputs.run }}
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'forge-*-test-*' --dir incoming
+          python3 -B scripts/release_assets.py incoming release "$GITHUB_REF_NAME" "$GITHUB_SHA"
+      - name: Publish the six native packages, sidecars and checksum manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title 'FORGE 1.0.0' --notes-file docs/releases/1.0.0.md --latest
