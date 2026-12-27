@@ -1,0 +1,221 @@
+use crate::{Completion, Error, Request, Result, protocol, valid_model};
+use reqwest::{
+    Client, Response, StatusCode, Url,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
+};
+use std::{
+    env,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    time::Duration,
+};
+
+/// A credential stays bound to one configured base URL. An endpoint chosen in
+/// the UI never borrows a token from the environment, even if its URL matches.
+#[derive(Clone)]
+pub struct Provider {
+    base: Url,
+    local: bool,
+    authorization: Option<HeaderValue>,
+}
+
+#[derive(Clone)]
+pub struct Configured {
+    pub provider: Provider,
+    pub model: Option<String>,
+}
+
+impl Configured {
+    /// Look up only FORGE's own launch settings. Call on user request. No
+    /// project file, generic SDK key, shell command or OS keychain is used.
+    pub fn from_env() -> Result<Option<Self>> {
+        let read = |key| match env::var(key) {
+            Ok(value) if value.trim().is_empty() => Ok(None),
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(_) => Err(Error::Configuration),
+        };
+        let Some(base) = read("FORGE_AI_BASE_URL")? else {
+            return Ok(None);
+        };
+        Self::from_values(&base, read("FORGE_AI_MODEL")?, read("FORGE_AI_API_KEY")?).map(Some)
+    }
+
+    pub(crate) fn from_values(
+        base: &str,
+        model: Option<String>,
+        token: Option<String>,
+    ) -> Result<Self> {
+        let mut provider = Provider::parse(base)?;
+        if model.as_deref().is_some_and(|value| !valid_model(value)) {
+            return Err(Error::Model);
+        }
+        if let Some(token) = token {
+            if token.is_empty()
+                || token.len() > 4096
+                || !token.bytes().all(|c| c.is_ascii_graphic())
+            {
+                return Err(Error::Configuration);
+            }
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| Error::Configuration)?;
+            value.set_sensitive(true);
+            provider.authorization = Some(value);
+        }
+        Ok(Self { provider, model })
+    }
+}
+
+fn transport_error(err: reqwest::Error) -> Error {
+    if err.is_timeout() {
+        Error::Timeout
+    } else {
+        Error::Connection
+    }
+}
+
+fn response_status(response: Response) -> Result<Response> {
+    match response.status() {
+        StatusCode::OK => Ok(response),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::Authentication),
+        StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimit),
+        status => Err(Error::Http(status.as_u16())),
+    }
+}
+
+impl Provider {
+    pub fn ollama() -> Self {
+        Self::parse("http://127.0.0.1:11434/v1").expect("valid Ollama endpoint")
+    }
+
+    /// The base includes the API version, e.g. http://127.0.0.1:11434/v1.
+    pub fn parse(base: &str) -> Result<Self> {
+        if base.len() > 1024
+            || !base.is_ascii()
+            || base.bytes().any(|c| !c.is_ascii_graphic())
+            || base.contains(['@', '?', '#', '\\'])
+            || !(base.starts_with("https://") || base.starts_with("http://"))
+        {
+            return Err(Error::Endpoint);
+        }
+        let url = Url::parse(base).map_err(|_| Error::Endpoint)?;
+        let hostname = url.host_str().ok_or(Error::Endpoint)?;
+        let local = hostname == "localhost"
+            || hostname
+                .trim_matches(['[', ']'])
+                .parse::<IpAddr>()
+                .is_ok_and(|addr| addr.is_loopback());
+        if (!local && url.scheme() != "https")
+            || url.port() == Some(0)
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url
+                .path()
+                .trim_end_matches('/')
+                .ends_with("/chat/completions")
+        {
+            return Err(Error::Endpoint);
+        }
+        Ok(Self {
+            base: url,
+            local,
+            authorization: None,
+        })
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.local
+    }
+
+    pub fn base_url(&self) -> &str {
+        self.base.as_str().trim_end_matches('/')
+    }
+
+    pub fn has_key(&self) -> bool {
+        self.authorization.is_some()
+    }
+
+    fn client(&self) -> Result<Client> {
+        let mut builder = Client::builder()
+            .user_agent(concat!("FORGE/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(300));
+        if self.local {
+            builder = builder.no_proxy().resolve_to_addrs(
+                "localhost",
+                &[
+                    (Ipv4Addr::LOCALHOST, 0).into(),
+                    (Ipv6Addr::LOCALHOST, 0).into(),
+                ],
+            );
+        } else {
+            builder = builder.https_only(true);
+        }
+        builder.build().map_err(transport_error)
+    }
+
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &'static str,
+    ) -> Result<reqwest::RequestBuilder> {
+        let request = self
+            .client()?
+            .request(method, format!("{}/{path}", self.base_url()));
+        Ok(match &self.authorization {
+            Some(value) => request.header(AUTHORIZATION, value.clone()),
+            None => request,
+        })
+    }
+
+    /// Explicit model discovery. This never sends chat or workspace data.
+    pub async fn models(&self) -> Result<Vec<String>> {
+        let request = self
+            .request(reqwest::Method::GET, "models")?
+            .header(ACCEPT, "application/json")
+            .timeout(Duration::from_secs(20));
+        let mut response = response_status(request.send().await.map_err(transport_error)?)?;
+        let mut data = vec![];
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if data.len() + chunk.len() > 1024 * 1024 {
+                return Err(Error::TooLarge);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        protocol::models(&data)
+    }
+
+    /// Dropping this future closes the transport, with no detached retry.
+    /// The callback receives only incremental plain answer text. Proposed
+    /// edits are withheld until a complete, valid suggestion is available.
+    pub async fn complete(
+        &self,
+        request: &Request,
+        mut on_text: impl FnMut(&str),
+    ) -> Result<Completion> {
+        let body = request.body()?;
+        let response = self
+            .request(reqwest::Method::POST, "chat/completions")?
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "text/event-stream, application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(transport_error)?;
+        let mut response = response_status(response)?;
+        let mut decoder = protocol::Decoder::default();
+        let mut emit = |text: &str| {
+            if !request.suggest_edit {
+                on_text(text);
+            }
+        };
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if decoder.push(&chunk, &mut emit)? {
+                break;
+            }
+        }
+        request.finish(decoder.finish(emit)?)
+    }
+}

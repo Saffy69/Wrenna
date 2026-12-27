@@ -21,15 +21,14 @@ pub(super) const SHELL_NAME: &str = if cfg!(windows) { "cmd.exe" } else { "sh" }
 
 /// Console tools in the workbench should not open separate Windows consoles.
 pub(super) fn quiet_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove("FORGE_AI_API_KEY");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new(program);
         cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        cmd
     }
-    #[cfg(unix)]
-    Command::new(program)
+    cmd
 }
 
 #[derive(Copy, Clone, Default, PartialEq, Eq)]
@@ -250,7 +249,8 @@ fn diff(root: &Path, file: &str) -> io::Result<String> {
 fn shell(root: &Path, program: &Path) -> io::Result<(Command, io::PipeReader)> {
     let (reader, writer) = io::pipe()?;
     let mut cmd = Command::new(program);
-    cmd.current_dir(root)
+    cmd.env_remove("FORGE_AI_API_KEY")
+        .current_dir(root)
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer);
@@ -988,6 +988,19 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_processes_do_not_inherit_the_assistant_key() {
+        let (shell, _reader) = shell(Path::new("."), Path::new(SHELL_NAME)).unwrap();
+        for command in [shell, quiet_command("git"), quiet_command("rustfmt")] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == "FORGE_AI_API_KEY" && value.is_none())
+            );
+        }
+    }
+
     #[test]
     fn large_repositories_keep_the_full_count_and_last_file() {
         let temp = tempfile::tempdir().unwrap();

@@ -87,6 +87,7 @@ impl ForgeShell {
                     .background_executor()
                     .spawn(async {
                         let output = Command::new("xdg-mime")
+                            .env_remove("FORGE_AI_API_KEY")
                             .args(["query", "default", "x-scheme-handler/https"])
                             .output()
                             .await
@@ -103,6 +104,7 @@ impl ForgeShell {
                     // async-process reaps it without blocking the UI on exit.
                     let launched = default.is_some_and(|app| {
                         Command::new(app)
+                            .env_remove("FORGE_AI_API_KEY")
                             .args(["--new-window", &url])
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())
