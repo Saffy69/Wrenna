@@ -28,7 +28,7 @@ TARGETS = {
     "aarch64-pc-windows-msvc": "windows-arm64",
 }
 MAC_EXECUTABLE = "FORGE.app/Contents/MacOS/forge"
-GUIDES = {"LICENSE", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
+GUIDES = {"LICENSE", "docs/INSTALL.md", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
 LICENSES = {
     "Inter-OFL.txt", "JetBrainsMono-OFL.txt", "Rust-library.html",
     "Crates.txt", "Notices.txt", "Declared-only.txt",
@@ -212,6 +212,7 @@ def stage(root, binary, target, version, revision):
 From the extracted folder, run `{launch}` to open FORGE. Press **F1** for shortcuts.
 Run `{launch} --sierra` to try a private copy of the example. FORGE keeps your edits.
 
+See [installation and upgrades](docs/INSTALL.md) for platform requirements and backup locations.
 The [workbench guide](docs/WORKBENCH.md) covers projects and tools.
 Read [Live Sessions](docs/LIVE_SESSIONS.md) before sharing history or files with others.
 Local history and exports are stored in plain text.

@@ -18,7 +18,7 @@ Choose **Open folder** or press **Ctrl O**. Select a recent project, use the sys
 
 **Compass** is an in-memory Rust example in the project chooser. Try a change in `src/main.rs` or search for `minutes`. To keep an edit, save a copy to a new absolute path in an existing directory. Compass starts fresh when reopened.
 
-**Sierra** keeps your saved changes across launches. Open `sierra.json`, edit the first route name and watch the trail card update. Click the arrows below the chart to browse routes. With Rust installed, run `cargo test --quiet` in the terminal. From a source checkout, launch this copy with `cargo run --locked -p forge-desktop -- --sierra`.
+**Sierra** keeps your saved changes across launches. Open `sierra.json`, edit the first route name and watch the trail card update. Click the arrows below the chart to browse routes. With Rust 1.85 or newer installed, run `cargo test --quiet` in the terminal. From a source checkout, launch this copy with `cargo run --locked -p forge-desktop -- --sierra`.
 
 **Mission Control** brings together files, sessions, changes and saved mission drafts. Write down a task in **New mission**, then return to it from **Drafts** in the same project. A draft is a local note. Saving one never starts a model request or a shell command.
 
@@ -46,8 +46,11 @@ Press **F1** for the full reference. Press **Tab** to customize an action, use *
 | Adjust editor type size or image zoom, reset | Ctrl +, Ctrl −, Ctrl 0 |
 | Switch theme or toggle glass | Ctrl Shift T or Ctrl Shift G |
 | Full screen | F11 |
+| Quit FORGE | Ctrl Q |
 
-On macOS, use **Command** for most Ctrl shortcuts. **Ctrl Tab**, **Ctrl Shift Tab**, **Ctrl Space** and **Ctrl + backtick** keep Control. Use **Option Command F** for Replace and **Shift Command Z** for Redo. Editor navigation uses **Ctrl Option ←** and **Ctrl Option →** on macOS, **Alt ←** and **Alt →** elsewhere.
+On macOS, use **Command** for most Ctrl shortcuts. **Ctrl Tab**, **Ctrl Shift Tab**, **Ctrl Space** and **Ctrl + backtick** keep Control. So do **Ctrl M** and **Ctrl Shift M** for meetings and **Ctrl R** for Vim redo in Normal mode. Use **Option Command F** for Replace and **Shift Command Z** for Redo. Editor navigation uses **Ctrl Option ←** and **Ctrl Option →** on macOS, **Alt ←** and **Alt →** elsewhere.
+
+On macOS, the **FORGE** menu includes **Settings**, **Hide** and **Quit FORGE**. **Command Q** checks for unsaved tabs. On Windows, **Alt F4** remains available for window close. In **Settings**, use **Tab** or the arrow keys to move, **Home** and **End** to jump, then **Space** or **Enter** to choose a control.
 
 In Projects and Mission drafts, use the arrow keys or Tab to select a row and Enter to open it. The unsaved-changes dialog starts on **Keep editing**. In the terminal and Run dialog, **↑** recalls earlier commands and **↓** returns to your unfinished input.
 
