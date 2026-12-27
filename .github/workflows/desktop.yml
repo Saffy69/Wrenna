@@ -55,6 +55,8 @@ jobs:
           python-version: "3.12"
       - name: Test the native packaging scripts
         run: python scripts/checked.py python -B -W error -m unittest discover -v -s scripts -p 'test_package*.py'
+      - name: Check the bundled extension catalog against package bytes
+        run: python scripts/checked.py python -B scripts/extension_index.py
       - name: Install Linux build and display dependencies
         if: runner.os == 'Linux'
         run: |
