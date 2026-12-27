@@ -2,3 +2,4 @@
 *.png binary
 *.ttf binary
 *.webp binary
+scripts/notices/*.txt -text -whitespace

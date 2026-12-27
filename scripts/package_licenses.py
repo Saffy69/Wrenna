@@ -3,6 +3,7 @@
 from collections import defaultdict
 import hashlib
 import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -17,6 +18,32 @@ NOTICE = re.compile(
     r"(LICEN[CS]ES?|COPYING|COPYRIGHT|NOTICES?|UNLICENSE|AUTHORS|PATENTS)($|[._-])", re.I
 )
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+NOTICES = Path(__file__).resolve().with_name("notices")
+
+
+def load_notices(folder):
+    """Validate the offline copies once, even for other platforms' crates."""
+    with (folder / "sources.toml").open("rb") as stream:
+        index = tomllib.load(stream)
+    texts, sources = {}, {}
+    for name, (path, checksum) in index["texts"].items():
+        data = (folder / f"{name}.txt").read_bytes()
+        if not data.strip() or hashlib.sha256(data).hexdigest() != checksum:
+            raise ValueError(f"Mismatched upstream notice {name}")
+        texts[name] = path, data.decode("utf-8").rstrip()
+    for source in index["source"]:
+        if set(source["texts"]) - texts.keys() or (
+            "review" in source and source["review"] not in index["review"]
+        ):
+            raise ValueError(f"Unknown notice or review for {source['crates']}")
+        for stem in source["crates"]:
+            if stem in sources:
+                raise ValueError(f"Duplicate notice source for {stem}")
+            sources[stem] = source
+    return texts, sources, index["review"]
+
+
+UPSTREAM, SOURCES, REVIEW = load_notices(NOTICES)
 
 
 def dependencies(root, target):
@@ -65,7 +92,9 @@ def crate_notices(cache, package):
     else:
         raise ValueError(f"Missing or mismatched locked archive for {stem} in Cargo's cache")
 
-    texts, manifest = {}, None
+    source = SOURCES.get(stem)
+    texts, manifest, git = {}, None, {}
+    copyrights = set()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         for member in archive:
             path = PurePosixPath(member.name).relative_to(stem)
@@ -73,6 +102,13 @@ def crate_notices(cache, package):
                 continue
             if path.name == "Cargo.toml" and len(path.parts) == 1:
                 manifest = tomllib.load(archive.extractfile(member))["package"]
+            if source and str(path) == ".cargo_vcs_info.json":
+                git = json.load(archive.extractfile(member))["git"]
+            if source and source.get("copyright") and path.suffix == ".rs":
+                # AccessKit and Pathfinder carry additional file-level attributions.
+                for line in archive.extractfile(member):
+                    if line.startswith(b"// Copyright "):
+                        copyrights.add(line.decode("utf-8").rstrip())
             # Some crates put individual SPDX texts in LICENSES/ instead.
             in_licenses = path.parent.name.lower() in {"licenses", "licences"}
             if (NOTICE.match(path.name) or in_licenses) and path.suffix.lower() not in {
@@ -88,6 +124,27 @@ def crate_notices(cache, package):
         declared = manifest.get("license")
         if not declared and not texts:
             raise ValueError(f"No license information for {stem}")
+    if source:
+        repository = source["repository"]
+        revision = git.get("sha1", package["checksum"])
+        if (
+            manifest.get("name") != package["name"]
+            or manifest.get("version") != package["version"]
+            or manifest.get("repository") != repository
+            or git.get("dirty")
+            or revision != source["revision"]
+        ):
+            raise ValueError(f"Mismatched upstream notice source for {stem}")
+        for key in source["texts"]:
+            path, text = UPSTREAM[key]
+            url = path if path.startswith("https://") else f"{repository}/blob/{revision}/{path}"
+            texts[url] = text
+        if source.get("copyright"):
+            if not copyrights:
+                raise ValueError(f"Missing source copyright lines for {stem}")
+            texts["Rust source headers"] = "\n".join(sorted(copyrights))
+    if not texts and not (source and source.get("review")):
+        raise ValueError(f"Unreviewed declaration for {stem}. Check scripts/notices/sources.toml")
     return declared or "See Notices.txt", texts
 
 
@@ -102,14 +159,14 @@ def write_licenses(root, out, target, version):
 
     # Cargo resolves relative CARGO_HOME from the directory where cargo tree runs.
     cache = root / os.environ.get("CARGO_HOME", Path.home() / ".cargo") / "registry/cache"
-    crates, missing = [], []
+    crates, review = [], defaultdict(list)
     notices = defaultdict(list)
     for package in dependencies(root, target):
         name, number = package["name"], package["version"]
         declared, texts = crate_notices(cache, package)
         crates.append(f"{name} {number}\n{declared}\nhttps://crates.io/crates/{name}/{number}")
-        if not texts:
-            missing.append(f"{name} {number} {declared}")
+        if reason := SOURCES.get(f"{name}-{number}", {}).get("review"):
+            review[reason].append(f"{name} {number} {declared}")
         for filename, body in sorted(texts.items()):
             notices[body].append(f"{name} {number}  {filename}")
     if not notices:
@@ -118,10 +175,12 @@ def write_licenses(root, out, target, version):
         stream.write(f"FORGE {version} normal and build dependencies for {target}\n\n")
         stream.write("\n\n".join(crates) + "\n")
     with (out / "Notices.txt").open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write("Upstream notices grouped by text. See Crates.txt for sources.\n")
+        stream.write("License texts and notices grouped by content. See Crates.txt for sources.\n")
         for body, sources in sorted(notices.items(), key=lambda pair: -len(pair[1])):
             stream.write("\n" + "=" * 72 + "\n" + "\n".join(sources) + "\n\n" + body + "\n")
     with (out / "Declared-only.txt").open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write("No separate notice found in these crates. See Crates.txt for sources.\n\n")
-        stream.write("\n".join(missing) + "\n")
-    print(f"{len(crates)} crates, {len(notices)} distinct notices, {len(missing)} declarations only")
+        stream.write("Declarations requiring review. See Crates.txt and Notices.txt for sources.\n")
+        for reason, packages in sorted(review.items()):
+            stream.write("\n" + REVIEW[reason] + "\n" + "\n".join(packages) + "\n")
+    count = sum(map(len, review.values()))
+    print(f"{len(crates)} crates, {len(notices)} distinct notices, {count} declarations for review")

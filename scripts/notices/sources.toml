@@ -1,0 +1,327 @@
+# Supplement only these versions. Each archive must match Cargo.lock and its
+# published repository and clean .cargo_vcs_info.json revision. mac predates
+# Cargo VCS metadata, so it is pinned by the complete .crate SHA-256 instead.
+# Its source matches reem/rust-mac at 66afc663b68a65633ea165c742b5a9c6734581c2.
+#
+# To refresh, read the path at repository/blob/revision/path, keep its UTF-8
+# bytes in <key>.txt and verify SHA-256. Apache's canonical text is also
+# byte-identical to gfx-rs/rspirv's LICENSE at the revision below.
+# No archive license or third-party notice is replaced by these additions.
+# MIT terms are the three permission and warranty paragraphs from OSI, reflowed.
+# SeaHash includes Debian's exact debian/copyright file. Its attribution is
+# from the distributor, not a statement from upstream.
+[texts]
+mit-terms = ["https://opensource.org/license/mit", "33f3c64eb004f1c13ae41c0c206c1a8d46597d4b5a00aae84940dbcb3cb59828"]
+seahash-debian = ["https://deb.debian.org/debian/pool/main/r/rust-seahash/rust-seahash_4.1.0-1.debian.tar.xz#debian/copyright", "268296361f3ec03e3dfb8a893c35318226119c818f5e8b7866d209e24beda60f"]
+accesskit-apache = ["LICENSE-APACHE", "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"]
+accesskit-authors = ["AUTHORS", "3bab8c36f6a85657504aaefb37c7ff34e29b8c917290f3d28a1f0920c992e502"]
+accesskit-chromium = ["LICENSE.chromium", "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"]
+accesskit-mit = ["LICENSE-MIT", "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"]
+"apache-2.0" = ["https://www.apache.org/licenses/LICENSE-2.0.txt", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"]
+gpui-kit-apache = ["LICENSE-APACHE", "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811"]
+harfrust = ["LICENSE", "3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2"]
+lyon-apache = ["LICENSE-APACHE", "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06"]
+lyon-mit = ["LICENSE-MIT", "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e"]
+n0-2023-apache = ["LICENSE-APACHE", "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888"]
+n0-2023-mit = ["LICENSE-MIT", "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae"]
+n0-2025-apache = ["LICENSE-APACHE", "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab"]
+n0-2025-mit = ["LICENSE-MIT", "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050"]
+n0-2026-apache = ["LICENSE-APACHE", "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc"]
+n0-2026-mit = ["LICENSE-MIT", "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5"]
+objc2-mit = ["LICENSE.txt", "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"]
+objc2-terms = ["LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"]
+pathfinder-apache = ["LICENSE-APACHE", "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"]
+pathfinder-mit = ["LICENSE-MIT", "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"]
+profiling-apache = ["LICENSE-APACHE", "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"]
+profiling-mit = ["LICENSE-MIT", "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"]
+rust-debug = ["LICENSE", "7e98bed7f100747aaae7d82ab94fbe6b76fd6b84b09a3aaa413bff8196d0fbb1"]
+rust-i18n = ["LICENSE", "d6fde6c28ecbccfc7f6d97c0badbb14bbea2cc8f5e81a8c1537204bdfed9a6d5"]
+taffy = ["LICENSE", "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"]
+tree-sitter-2014 = ["LICENSE", "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"]
+tree-sitter-2016 = ["LICENSE", "d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f"]
+tree-sitter-2017 = ["LICENSE", "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559"]
+tree-sitter-2018 = ["LICENSE", "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78"]
+tree-sitter-markdown = ["LICENSE", "52ec8a1bf8256511e2a92613e0bb41ffefba3897f16fa958d7bb28c466dd4804"]
+tree-sitter-toml = ["LICENSE", "b727eee929bee836e8102cecf749a795b199f291b58c885bcd81cae727ac5a46"]
+xim-rs = ["LICENSE", "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"]
+
+[review]
+apache = "No separate license file verified at this revision. Notices.txt includes the standard Apache-2.0 terms."
+seahash = "MIT. Attribution and terms come from Debian’s 4.1.0-1 copyright file. No separate upstream notice was found in the crate."
+objc2 = "The upstream LICENSE.md links to the terms and discusses Apple SDKs. It supplies no separate copyright notice."
+
+[[source]]
+repository = "https://github.com/AccessKit/accesskit"
+revision = "a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969"
+crates = ["accesskit-0.24.1"]
+texts = ["accesskit-authors", "accesskit-apache", "accesskit-mit", "accesskit-chromium"]
+copyright = true
+
+[[source]]
+repository = "https://github.com/AccessKit/accesskit"
+revision = "c88605b96d04431f9c3c792464a0f2f253480e94"
+crates = [
+    "accesskit_atspi_common-0.19.1",
+    "accesskit_consumer-0.38.0",
+    "accesskit_macos-0.26.3",
+    "accesskit_unix-0.22.1",
+    "accesskit_windows-0.34.0",
+]
+texts = ["accesskit-authors", "accesskit-apache", "accesskit-mit", "accesskit-chromium"]
+copyright = true
+
+[[source]]
+repository = "https://github.com/DioxusLabs/taffy"
+revision = "d0ab9cf7344d702d2d24774d31e5237bde989c14"
+crates = ["taffy-0.16.1"]
+texts = ["taffy"]
+
+[[source]]
+repository = "https://github.com/Eolu/enum-assoc"
+revision = "495d2f25a34ae94f866e91a5538871915d97e82c"
+crates = ["enum-assoc-1.5.0"]
+texts = ["apache-2.0"]
+review = "apache"
+
+[[source]]
+repository = "https://github.com/Riey/xim-rs"
+revision = "79288e8e39c58620da46eb2be632b304e81b05bb"
+crates = ["zed-xim-ctext-0.3.0", "zed-xim-parser-0.3.0"]
+texts = ["xim-rs"]
+
+[[source]]
+repository = "https://github.com/aclysma/profiling"
+revision = "8271551172eb6fa4cba47369aedd93790c623df9"
+crates = ["profiling-1.0.18", "profiling-procmacros-1.0.18"]
+texts = ["profiling-apache", "profiling-mit"]
+
+[[source]]
+repository = "https://github.com/gfx-rs/rspirv"
+revision = "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4"
+crates = ["spirv-0.4.0+sdk-1.4.341.0"]
+texts = ["apache-2.0"]
+
+[[source]]
+repository = "https://github.com/harfbuzz/harfrust"
+revision = "efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca"
+crates = ["harfrust-0.5.2"]
+texts = ["harfrust"]
+
+[[source]]
+repository = "https://github.com/longbridge/gpui-kit"
+revision = "69b14e8f8481e4e675b179c38dfff33e29b304f5"
+crates = ["gpui-kit-assets-1.1.0"]
+texts = ["gpui-kit-apache"]
+
+[[source]]
+repository = "https://github.com/longbridge/rust-i18n"
+revision = "5f3ea5ba03395f2f2908e3587e01788cfdfd3555"
+crates = ["rust-i18n-macro-4.2.4", "rust-i18n-support-4.2.4"]
+texts = ["rust-i18n"]
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2"
+crates = ["objc-sys-0.3.5"]
+texts = ["objc2-mit"]
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "5237cbf081d04ef75a1f6a207b4018e7c1ae7438"
+crates = ["objc2-0.5.3"]
+texts = ["objc2-mit"]
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+crates = [
+    "objc2-app-kit-0.3.2",
+    "objc2-cloud-kit-0.3.2",
+    "objc2-core-data-0.3.2",
+    "objc2-core-foundation-0.3.2",
+    "objc2-core-graphics-0.3.2",
+    "objc2-core-image-0.3.2",
+    "objc2-core-services-0.3.2",
+    "objc2-core-text-0.3.2",
+    "objc2-core-video-0.3.2",
+    "objc2-foundation-0.3.2",
+    "objc2-metal-0.3.2",
+    "objc2-quartz-core-0.3.2",
+    "objc2-security-0.3.2",
+    "objc2-system-configuration-0.3.2",
+    "objc2-uniform-type-identifiers-0.3.2",
+    "objc2-user-notifications-0.3.2",
+]
+texts = ["objc2-terms", "mit-terms"]
+review = "objc2"
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "8852b424193ca41602281b3d7540d7c8ed51e49a"
+crates = ["dispatch2-0.3.1"]
+texts = ["objc2-terms", "mit-terms"]
+review = "objc2"
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "8d214f5477365ffcbcbb7de058c86ed9a518efb7"
+crates = ["objc2-encode-4.1.0"]
+texts = ["objc2-terms", "mit-terms"]
+review = "objc2"
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "b4167b582b2f75f9a1be75495c41b765344fd03c"
+crates = ["block2-0.6.2"]
+texts = ["objc2-terms", "mit-terms"]
+review = "objc2"
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df"
+crates = ["objc2-0.6.5"]
+texts = ["objc2-terms", "mit-terms"]
+review = "objc2"
+
+[[source]]
+repository = "https://github.com/madsmtm/objc2"
+revision = "e282618be4c3a3b9542957e0c8540e9588472ce8"
+crates = ["objc2-app-kit-0.2.2", "objc2-foundation-0.2.2"]
+texts = ["objc2-mit"]
+
+[[source]]
+repository = "https://github.com/n0-computer/iroh"
+revision = "21eba9a79aacee3542db5ca2e820c8414e36f26f"
+crates = ["iroh-1.7.0", "iroh-base-1.7.0", "iroh-dns-1.7.0", "iroh-relay-1.7.0"]
+texts = ["n0-2025-apache", "n0-2025-mit"]
+
+[[source]]
+repository = "https://github.com/n0-computer/iroh-metrics"
+revision = "a9afb7cd49bb3804fffefec61647993851f9b8c8"
+crates = ["iroh-metrics-derive-1.0.1"]
+texts = ["n0-2026-apache", "n0-2026-mit"]
+
+[[source]]
+repository = "https://github.com/n0-computer/n0-error"
+revision = "43c4be4c27ad4601b722ad2b97dc85b768756ac9"
+crates = ["n0-error-macros-1.0.3"]
+texts = ["n0-2026-apache", "n0-2026-mit"]
+
+[[source]]
+repository = "https://github.com/n0-computer/net-tools"
+revision = "900a2e64d244f21bbf0dfd610506d511fae5a45a"
+crates = ["netwatch-0.20.3"]
+texts = ["n0-2023-apache", "n0-2023-mit"]
+
+[[source]]
+repository = "https://github.com/nical/lyon"
+revision = "56219c95c658d4f39de7b190d98e57d5773ba241"
+crates = ["lyon_path-1.0.19"]
+texts = ["lyon-apache", "lyon-mit"]
+
+[[source]]
+repository = "https://github.com/nical/lyon"
+revision = "db98d26a1a90076a7a894262dcb51117eef643c8"
+crates = ["lyon_geom-1.0.20"]
+texts = ["lyon-apache", "lyon-mit"]
+
+[[source]]
+repository = "https://github.com/nical/rust_debug"
+revision = "93f414cd572b5c2781df93dbdc068ed13443d05a"
+crates = ["svg_fmt-0.4.5"]
+texts = ["rust-debug"]
+
+[[source]]
+repository = "https://github.com/reem/rust-mac.git"
+revision = "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4"
+crates = ["mac-0.1.1"]
+texts = ["apache-2.0"]
+review = "apache"
+
+[[source]]
+repository = "https://github.com/servo/pathfinder"
+revision = "a5e98fac00f433fe2ff4b2135383d82491b8bfc5"
+crates = ["pathfinder_geometry-0.5.1"]
+texts = ["apache-2.0"]
+copyright = true
+review = "apache"
+
+[[source]]
+repository = "https://github.com/servo/pathfinder"
+revision = "c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0"
+crates = ["pathfinder_simd-0.5.7"]
+texts = ["pathfinder-apache", "pathfinder-mit"]
+copyright = true
+
+[[source]]
+repository = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
+revision = "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"
+crates = ["tree-sitter-md-0.5.4"]
+texts = ["tree-sitter-markdown"]
+
+[[source]]
+repository = "https://github.com/tree-sitter-grammars/tree-sitter-toml"
+revision = "64b56832c2cffe41758f28e05c756a3a98d16f41"
+crates = ["tree-sitter-toml-ng-0.7.0"]
+texts = ["tree-sitter-toml"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-bash"
+revision = "487734f87fd87118028a65a4599352fa99c9cde8"
+crates = ["tree-sitter-bash-0.23.3"]
+texts = ["tree-sitter-2017"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-cpp"
+revision = "f41e1a044c8a84ea9fa8577fdd2eab92ec96de02"
+crates = ["tree-sitter-cpp-0.23.4"]
+texts = ["tree-sitter-2014"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-css"
+revision = "c0d581e32d183a536731ed6c3a72758b27e20411"
+crates = ["tree-sitter-css-0.23.2"]
+texts = ["tree-sitter-2018"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-go"
+revision = "3c3775faa968158a8b4ac190a7fda867fd5fb748"
+crates = ["tree-sitter-go-0.23.4"]
+texts = ["tree-sitter-2014"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-html"
+revision = "5a5ca8551a179998360b4a4ca2c0f366a35acc03"
+crates = ["tree-sitter-html-0.23.2"]
+texts = ["tree-sitter-2014"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-javascript"
+revision = "3a837b6f3658ca3618f2022f8707e29739c91364"
+crates = ["tree-sitter-javascript-0.23.1"]
+texts = ["tree-sitter-2014"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-json"
+revision = "ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24"
+crates = ["tree-sitter-json-0.24.8"]
+texts = ["tree-sitter-2014"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-python"
+revision = "bffb65a8cfe4e46290331dfef0dbf0ef3679de11"
+crates = ["tree-sitter-python-0.23.6"]
+texts = ["tree-sitter-2016"]
+
+[[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-typescript"
+revision = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+crates = ["tree-sitter-typescript-0.23.2"]
+texts = ["tree-sitter-2017"]
+
+[[source]]
+repository = "https://gitlab.redox-os.org/redox-os/seahash"
+revision = "94b632aeac099031c373599313d5b5f0acbbaec0"
+crates = ["seahash-4.1.0"]
+texts = ["seahash-debian"]
+review = "seahash"
