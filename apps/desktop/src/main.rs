@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cli;
+mod smoke;
 
 use anyhow::Result;
 use forge_app_core::{AppCore, AsyncRuntimeBridge};
@@ -71,6 +72,10 @@ fn main() -> Result<()> {
 
     let smoke_mode = options.smoke;
     let sierra = options.sierra;
+    let check_shortcuts = smoke_mode
+        && sierra
+        && env::var_os("FORGE_SMOKE_DIR").is_some()
+        && env::var("FORGE_SMOKE_KEYS").as_deref() == Ok("1");
     let mut paths = startup_paths(
         smoke_mode,
         env::var_os("FORGE_SMOKE_DIR").map(PathBuf::from),
@@ -198,11 +203,14 @@ fn main() -> Result<()> {
         );
 
         cx.spawn(async move |cx| {
-            if let Err(err) = open_task.await {
-                tracing::error!(error = %err, "Failed to open FORGE desktop window");
-                cx.update(|cx| cx.quit());
-                return;
-            }
+            let window = match open_task.await {
+                Ok(window) => window,
+                Err(err) => {
+                    tracing::error!(error = %err, "Failed to open FORGE desktop window");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
             cx.update(|cx| cx.activate(true));
 
             if smoke_mode {
@@ -213,6 +221,13 @@ fn main() -> Result<()> {
                 let snap = metrics_ref.lock().snapshot();
                 if snap.startup_ms.is_none() {
                     tracing::error!("FORGE closed before rendering a frame");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                if check_shortcuts
+                    && let Err(error) = smoke::shortcuts(window.into(), &core, cx).await
+                {
+                    tracing::error!(%error, "FORGE desktop shortcuts failed");
                     cx.update(|cx| cx.quit());
                     return;
                 }

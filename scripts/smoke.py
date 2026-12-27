@@ -11,13 +11,14 @@ from contextlib import closing
 from pathlib import Path
 
 
-def open_window(binary, project, profile, *args):
+def open_window(binary, project, profile, *args, shortcuts=False):
     result = subprocess.run(
         [str(binary), "--smoke-exit", *args],
         cwd=project,
         env={
             **os.environ,
             "FORGE_SMOKE_DIR": str(profile),
+            "FORGE_SMOKE_KEYS": "1" if shortcuts else "0",
             "RUST_BACKTRACE": "1",
             "RUST_LOG": "warn,forge=info",
         },
@@ -31,6 +32,8 @@ def open_window(binary, project, profile, *args):
     )
     log = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
     required = ["FORGE first frame recorded", "FORGE smoke test exiting cleanly"]
+    if shortcuts:
+        required.append("FORGE workspace, palette and terminal shortcuts verified")
     if (
         result.returncode
         or not all(marker in log for marker in required)
@@ -106,7 +109,8 @@ def smoke(binary):
                 raise RuntimeError("Explicit file path did not override the previous project")
         if selected.read_bytes() != b"# Trails\n":
             raise RuntimeError("Opening the file changed its contents")
-        open_window(binary, project, profile, "--sierra")
+        open_window(binary, project, profile, "--sierra", shortcuts=True)
+        print("Verified all seven workspace shortcuts, theme switching and terminal visibility")
         example = profile / "data" / "example"
         verify_database(example / "forge.db")
         source = example / "Examples" / "Sierra" / "src" / "main.rs"
