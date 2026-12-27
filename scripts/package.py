@@ -56,11 +56,12 @@ def matches_target(data, platform):
     pe = struct.unpack_from("<I", data, 60)[0]
     return (
         data[:2] == b"MZ"
-        and 64 <= pe <= len(data) - 26
+        and 64 <= pe <= len(data) - 94
         and data[pe : pe + 4] == b"PE\x00\x00"
         and data[pe + 4 : pe + 6] == (b"\x64\x86" if cpu == "x86_64" else b"\x64\xaa")
         and struct.unpack_from("<H", data, pe + 22)[0] & 0x2002 == 0x0002  # executable, no DLL
         and data[pe + 24 : pe + 26] == b"\x0b\x02"
+        and struct.unpack_from("<H", data, pe + 24 + 68)[0] == 2  # Windows GUI subsystem
     )
 
 

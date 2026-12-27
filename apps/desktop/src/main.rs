@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod cli;
 
 use anyhow::Result;
@@ -31,6 +33,21 @@ fn startup_paths(smoke: bool, profile: Option<PathBuf>) -> Result<ForgePaths> {
 }
 
 fn main() -> Result<()> {
+    // The release executable launches without a second window in Explorer.
+    // Keep inherited output pipes intact for scripts and the startup checks.
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use windows_sys::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        };
+        // SAFETY: both calls take only predefined Win32 constants. No handle
+        // ownership is transferred, and a parent console is optional.
+        unsafe {
+            if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+        }
+    }
     let options = match cli::parse(env::args_os().skip(1))? {
         cli::Launch::Version => {
             println!("FORGE {}", env!("CARGO_PKG_VERSION"));

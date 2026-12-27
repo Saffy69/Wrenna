@@ -29,7 +29,7 @@ def native_header(platform):
         arch = 0x01000007 if cpu == "x86_64" else 0x0100000C
         return struct.pack("<II4xI48x", 0xFEEDFACF, arch, 2)
     arch = 0x8664 if cpu == "x86_64" else 0xAA64
-    return struct.pack("<2s58xI4sH16xHH", b"MZ", 64, b"PE", arch, 2, 0x20B)
+    return struct.pack("<2s58xI4sH16xHH66xH", b"MZ", 64, b"PE", arch, 2, 0x20B, 2)
 
 
 class PackageTests(unittest.TestCase):
@@ -110,6 +110,9 @@ class PackageTests(unittest.TestCase):
         dll = bytearray(native_header("windows-x86_64"))
         struct.pack_into("<H", dll, 64 + 22, 0x2002)
         self.assertFalse(package.matches_target(dll, "windows-x86_64"))
+        console = bytearray(native_header("windows-arm64"))
+        struct.pack_into("<H", console, 64 + 24 + 68, 3)
+        self.assertFalse(package.matches_target(console, "windows-arm64"))
         obj = bytearray(native_header("linux-x86_64"))
         struct.pack_into("<H", obj, 16, 1)
         self.assertFalse(package.matches_target(obj, "linux-x86_64"))

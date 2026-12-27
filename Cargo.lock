@@ -1924,6 +1924,7 @@ name = "forge-desktop"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "forge-app-core",
  "forge-common",
  "forge-storage",
@@ -1934,6 +1935,7 @@ dependencies = [
  "image",
  "parking_lot",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

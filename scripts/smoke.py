@@ -53,9 +53,36 @@ def verify_database(path):
             raise RuntimeError(f"Database check failed in {path.name}")
 
 
+def check_explorer_details(binary, version):
+    import ctypes
+    import struct
+
+    path = str(binary)
+    if ctypes.windll.shell32.ExtractIconExW(path, -1, None, None, 0) != 1:
+        raise RuntimeError("Missing Windows application icon")
+    api = ctypes.windll.version
+    size = api.GetFileVersionInfoSizeW(path, None)
+    info = ctypes.create_string_buffer(size)
+    if not size or not api.GetFileVersionInfoW(path, 0, size, info):
+        raise RuntimeError("Missing Windows version resource")
+    # The root record starts with the fixed version signature, structure
+    # version, file version and product version (high and low DWORDs).
+    start = ctypes.c_void_p()
+    length = ctypes.c_uint()
+    if not api.VerQueryValueW(info, "\\", ctypes.byref(start), ctypes.byref(length)) or length.value < 24:
+        raise RuntimeError("Invalid Windows version resource")
+    signature, _, *numbers = struct.unpack("<6I", ctypes.string_at(start, 24))
+    major, minor, patch = map(int, version.split("."))
+    if signature != 0xFEEF04BD or numbers != [major << 16 | minor, patch << 16] * 2:
+        raise RuntimeError(f"Windows version resource does not match {version}")
+    print("Verified Windows icon and Explorer version", version)
+
+
 def smoke(binary):
     with (Path(__file__).resolve().parents[1] / "Cargo.toml").open("rb") as stream:
         version = tomllib.load(stream)["workspace"]["package"]["version"]
+    if os.name == "nt":
+        check_explorer_details(binary, version)
     reported = subprocess.check_output([binary, "--version"], timeout=15, text=True).strip()
     if reported != f"FORGE {version}":
         raise RuntimeError(f"Expected FORGE {version}, got {reported!r}")
