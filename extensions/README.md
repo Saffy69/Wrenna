@@ -18,7 +18,7 @@ Refreshing leaves installed versions pinned. Updates require an explicit choice 
 
 ## Contribute a pack
 
-[Suggest an extension](https://github.com/Saffy69/forge/issues/new) with a concrete use case and an example. To contribute directly, fork the repository, make a branch and submit a [pull request](https://github.com/Saffy69/forge/compare). Use content you have the right to distribute. Keep examples small, accurate and free of secrets or private paths.
+[Suggest an extension](https://github.com/Saffy69/forge/issues/new?template=extension.yml) with a concrete use case and an example. To contribute directly, fork the repository, make a branch and submit a [pull request](https://github.com/Saffy69/forge/compare). Use content you have the right to distribute. Keep examples small, accurate and free of secrets or private paths.
 
 1. Create `extensions/packages/publisher.name/1.0.0.json`. Start from the example below or copy one of the existing packs into a **new** directory. Save as UTF-8 with LF line endings.
 2. Choose a stable, unique ID. Keep both the ID and the version identical in the file and its path. Include all three arrays, with an empty array for any contribution type you omit.
@@ -31,6 +31,8 @@ cargo test --locked -p forge-extensions
 ```
 
 4. Include the new package and regenerated index in your pull request. Explain how to try each action and what it should insert. The test suite validates the JSON and its catalog pins without executing package content.
+
+Pull requests also check every published path against the target branch, including older versions and retired packs. To run that check locally with an up-to-date `origin/main`, run `python3 scripts/extension_index.py --base "$(git rev-parse origin/main)"`. If another pack landed first, update your branch and regenerate the index from the new base.
 
 ```json
 {

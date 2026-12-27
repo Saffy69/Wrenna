@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -82,15 +83,48 @@ def generate():
     return original, encoded, len(latest), revision
 
 
+def check_history(previous, current, changes):
+    if changes:
+        raise ValueError(
+            "Published packs must stay byte-for-byte intact. Add a new version instead. "
+            f"Changed path: {changes[0]}"
+        )
+    changed = previous["extensions"] != current["extensions"]
+    if current["revision"] < previous["revision"] + int(changed):
+        raise ValueError("Catalog revision is stale. Regenerate on top of the target branch.")
+    if not changed and current["revision"] != previous["revision"]:
+        raise ValueError("Keep the catalog revision unchanged when the listings are identical.")
+
+
+def check_base(commit, encoded):
+    """Compare the merge result to the PR base, including older and retired versions."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected a full Git commit ID for --base.")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT.parent)
+
+    # Lowercase 'a' excludes additions. No rename detection means a moved
+    # version is correctly reported as a deletion of its original path.
+    paths = git("diff", "--no-renames", "--diff-filter=a", "--name-only",
+                commit, "--", "extensions/packages").decode("utf-8").splitlines()
+    previous = git("show", f"{commit}:extensions/index.json")
+    check_history(json.loads(previous), json.loads(encoded), paths)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="update extensions/index.json")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="update extensions/index.json")
+    mode.add_argument("--base", help="check published versions against the target commit")
     args = parser.parse_args()
     original, encoded, count, revision = generate()
     if original != encoded:
         if not args.write:
             raise ValueError("Catalog is out of date. Run with --write, then test the workspace.")
         INDEX.write_bytes(encoded)
+    if args.base is not None:
+        check_base(args.base, encoded)
     print(f"Catalog revision {revision} · {count} active packages")
 
 
