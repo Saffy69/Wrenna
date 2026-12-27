@@ -150,6 +150,22 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing embedded resource assets[/\\\\]appearance"):
                 package.check_binary(binary, "linux-x86_64")
 
+    def test_bundled_examples_and_offline_catalog(self):
+        assets = [path.relative_to(package.ROOT).as_posix() for path in package.embedded_files()]
+        self.assertEqual(len(assets), len(set(assets)))
+        self.assertIn("extensions/index.json", assets)
+        self.assertIn("examples/Sierra/assets/alpine.webp", assets)
+        self.assertEqual(
+            {name for name in assets if name.startswith("examples/Compass/")},
+            {f"examples/Compass/{name}" for name in (
+                "Cargo.toml", "README.md", "src/main.rs", "src/ui.rs",
+                "src/core/mod.rs", "src/core/pace.rs",
+            )},
+        )
+        for name in assets:
+            with self.subTest(name=name):
+                self.assertGreater((package.ROOT / name).stat().st_size, 0)
+
     def test_smoke_runs_from_verified_archive(self):
         for target, platform in package.TARGETS.items():
             with self.subTest(platform=platform):

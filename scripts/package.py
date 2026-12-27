@@ -82,8 +82,8 @@ def private_path(data):
 
 
 def embedded_files():
-    # Match crates/ui/build.rs, shell/design.rs and sample.rs. Ignore local
-    # editor files and build outputs that aren't part of the installed sample.
+    # Match the UI resources, both examples and the offline catalog. Use
+    # explicit paths for examples so local edits and build outputs stay out.
     assets = ROOT / "assets"
     sample = ROOT / "examples/Sierra"
     for name in (
@@ -103,6 +103,12 @@ def embedded_files():
         "tests/routes.rs",
     ):
         yield sample / name
+    for name in (
+        "Cargo.toml", "README.md", "src/main.rs", "src/ui.rs",
+        "src/core/mod.rs", "src/core/pace.rs",
+    ):
+        yield ROOT / "examples/Compass" / name
+    yield ROOT / "extensions/index.json"
 
 
 def check_binary(binary, platform):
@@ -115,7 +121,7 @@ def check_binary(binary, platform):
         for asset in embedded:
             if data.find(asset.read_bytes()) < 0:
                 raise ValueError(f"Missing embedded resource {asset.relative_to(ROOT)}")
-        print(f"Verified {len(embedded)} embedded fonts, artwork and Sierra files", flush=True)
+        print(f"Verified {len(embedded)} embedded fonts, images, example files and catalogs", flush=True)
 
 
 def mac_bundle(root, binary, version):
