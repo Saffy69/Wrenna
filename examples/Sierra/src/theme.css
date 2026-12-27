@@ -1,0 +1,10 @@
+:root {
+  color-scheme: light dark;
+  color: light-dark(#2f6b5a, #8ec5ae);
+  background: light-dark(#fffefa, #1c1c1b);
+}
+
+svg {
+  width: 100%;
+  height: auto;
+}

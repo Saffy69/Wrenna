@@ -1,0 +1,23 @@
+[package]
+name = "forge-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "forge"
+path = "src/main.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+anyhow.workspace = true
+forge-app-core.workspace = true
+forge-common.workspace = true
+forge-storage.workspace = true
+forge-telemetry.workspace = true
+forge-ui.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true

@@ -1,0 +1,30 @@
+{
+  "region": "Sierra Nevada",
+  "state": "California",
+  "routes": [
+    {
+      "name": "Alpine Loop",
+      "distance": 8.4,
+      "ascent": 420,
+      "time": "3h 10m",
+      "description": "The trail climbs through red firs before opening onto a quiet stretch of shoreline.",
+      "profile": [12, 18, 16, 22, 28, 29, 35, 41, 38, 49, 52, 60, 71, 68, 75, 86, 88, 80, 76, 73, 64, 69, 63, 65, 47, 40, 38, 21, 25, 13, 12]
+    },
+    {
+      "name": "Glacier Pass",
+      "distance": 13.2,
+      "ascent": 870,
+      "time": "5h 40m",
+      "description": "A steady ascent over exposed granite leads to a saddle above the tree line.",
+      "profile": [10, 25, 37, 31, 37, 43, 55, 63, 58, 67, 64, 72, 76, 85, 81, 87, 93, 83, 75, 62, 43, 39, 48, 35, 27, 30, 24, 15, 14, 13, 10]
+    },
+    {
+      "name": "Lakeside Path",
+      "distance": 3.6,
+      "ascent": 60,
+      "time": "55m",
+      "description": "Follow the water’s edge past a sheltered cove and a stand of old pines.",
+      "profile": [15, 18, 19, 20, 17, 16, 19, 17, 19, 15, 26, 31, 23, 27, 23, 19, 20, 16, 15, 19, 17, 15, 19, 17, 18, 14, 13, 17, 21, 16, 15]
+    }
+  ]
+}

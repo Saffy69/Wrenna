@@ -1,0 +1,87 @@
+name: Desktop validation
+
+on:
+  push:
+    branches: [main, codex/stable-validation]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  desktop:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            os: ubuntu-22.04
+          - platform: Linux ARM64
+            os: ubuntu-24.04-arm
+          - platform: macOS Apple silicon
+            os: macos-15
+          - platform: macOS Intel
+            os: macos-15-intel
+          - platform: Windows x86_64
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Linux build and display dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake libclang-dev lld pkg-config libssl-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxi-dev libx11-dev \
+            libvulkan1 mesa-vulkan-drivers xvfb xauth fonts-dejavu-core
+      - name: Check Metal toolchain
+        if: runner.os == 'macOS'
+        run: |
+          if ! xcrun -sdk macosx metal -v; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal -v
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          rustc -vV
+          cargo -V
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run the example tests
+        run: cargo test --offline --manifest-path examples/Sierra/Cargo.toml
+      - name: Build the desktop
+        run: cargo build --release --locked -p forge-desktop
+      - name: Run workspace tests
+        run: cargo test --release --workspace --locked --no-fail-fast
+      - name: Check workspace warnings
+        run: cargo clippy --release --workspace --locked --all-targets -- -D warnings
+      - name: Check startup, storage and restart on X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/forge
+      - name: Check startup, storage and restart on macOS
+        if: runner.os == 'macOS'
+        run: python scripts/smoke.py target/release/forge
+      - name: Check startup, storage and restart on Windows
+        if: runner.os == 'Windows'
+        run: python scripts/smoke.py target/release/forge.exe

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="tile" x1="0%" x2="32%" y1="0%" y2="100%">
+      <stop offset="0%" stop-color="#35485f" />
+      <stop offset="100%" stop-color="#192534" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="48" height="48" rx="11" fill="url(#tile)" />
+  <rect x="0.5" y="0.5" width="47" height="47" rx="10.7" fill="none" stroke="white" stroke-width="0.9" opacity="0.24" />
+  <rect x="8" y="9" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="14.6" y="9" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="21.2" y="9" width="5.6" height="2.6" rx="1" fill="#5cd4c0" />
+  <rect x="27.8" y="9" width="5.6" height="2.6" rx="1" fill="#ae8feb" />
+  <rect x="8" y="13.6" width="5.6" height="2.6" rx="1" fill="#f7808d" />
+  <rect x="14.6" y="13.6" width="5.6" height="2.6" rx="1" fill="#5cd4c0" />
+  <rect x="21.2" y="13.6" width="5.6" height="2.6" rx="1" fill="#ae8feb" />
+  <rect x="27.8" y="13.6" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="34.4" y="13.6" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="8" y="18.2" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="14.6" y="18.2" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="21.2" y="18.2" width="5.6" height="2.6" rx="1" fill="#ae8feb" />
+  <rect x="27.8" y="18.2" width="5.6" height="2.6" rx="1" fill="#f7808d" />
+  <rect x="8" y="22.8" width="5.6" height="2.6" rx="1" fill="#5cd4c0" />
+  <rect x="14.6" y="22.8" width="5.6" height="2.6" rx="1" fill="#5cd4c0" />
+  <rect x="21.2" y="22.8" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="27.8" y="22.8" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="34.4" y="22.8" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="8" y="27.4" width="5.6" height="2.6" rx="1" fill="#b8dc76" />
+  <rect x="14.6" y="27.4" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="21.2" y="27.4" width="5.6" height="2.6" rx="1" fill="#f7808d" />
+  <rect x="27.8" y="27.4" width="5.6" height="2.6" rx="1" fill="#ae8feb" />
+  <rect x="8" y="32" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="14.6" y="32" width="5.6" height="2.6" rx="1" fill="#5cd4c0" />
+  <rect x="21.2" y="32" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="27.8" y="32" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+  <rect x="34.4" y="32" width="5.6" height="2.6" rx="1" fill="#71c2f2" />
+  <rect x="8" y="36.6" width="5.6" height="2.6" rx="1" fill="#f7808d" />
+  <rect x="14.6" y="36.6" width="5.6" height="2.6" rx="1" fill="#f7808d" />
+  <rect x="21.2" y="36.6" width="5.6" height="2.6" rx="1" fill="#ffca66" />
+</svg>

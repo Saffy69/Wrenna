@@ -1,0 +1,75 @@
+"""Open the packaged desktop with a disposable profile and verify Sierra."""
+
+import argparse
+import os
+import re
+import sqlite3
+import subprocess
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+
+def open_window(binary, project, profile, *args):
+    result = subprocess.run(
+        [str(binary), "--smoke-exit", *args],
+        cwd=project,
+        env={
+            **os.environ,
+            "FORGE_SMOKE_DIR": str(profile),
+            "RUST_BACKTRACE": "1",
+            "RUST_LOG": "warn,forge=info",
+        },
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    log = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    required = ["FORGE first frame recorded", "FORGE smoke test exiting cleanly"]
+    if (
+        result.returncode
+        or not all(marker in log for marker in required)
+        or re.search(r"panicked at|ERROR .*forge_|Could not register bundled", log)
+    ):
+        raise RuntimeError(f"Desktop startup failed ({result.returncode})\n{log[-4000:]}")
+    print("First frame and clean exit verified", *args, flush=True)
+
+
+def verify_database(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise RuntimeError(f"Database check failed in {path.name}")
+
+
+def smoke(binary):
+    with tempfile.TemporaryDirectory(prefix="Forge checks ") as tmp:
+        root = Path(tmp).resolve()
+        profile, project = root / "profile", root / "test project"
+        project.mkdir()
+        (project / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+        open_window(binary, project, profile)
+        verify_database(profile / "data" / "forge.db")
+        open_window(binary, project, profile, "--sierra")
+        example = profile / "data" / "example"
+        verify_database(example / "forge.db")
+        source = example / "Examples" / "Sierra" / "src" / "main.rs"
+        original = source.read_bytes()
+        if not original:
+            raise RuntimeError("The example project is empty")
+        edited = original + b"\n// Saved change\n"
+        source.write_bytes(edited)
+        open_window(binary, project, profile, "--sierra")
+        if source.read_bytes() != edited:
+            raise RuntimeError("Reopening Sierra overwrote an edit")
+        verify_database(example / "forge.db")
+        print("Project and Sierra profiles verified, saved edit preserved")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    smoke(parser.parse_args().binary.resolve(strict=True))
