@@ -41,6 +41,9 @@ jobs:
           - platform: Windows x86_64
             os: windows-2025
             target: windows-x86_64
+          - platform: Windows ARM64
+            os: windows-11-arm
+            target: windows-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:

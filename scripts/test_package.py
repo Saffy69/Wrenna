@@ -28,7 +28,8 @@ def native_header(platform):
     if system == "macos":
         arch = 0x01000007 if cpu == "x86_64" else 0x0100000C
         return struct.pack("<II4xI48x", 0xFEEDFACF, arch, 2)
-    return struct.pack("<2s58xI4sH16xHH", b"MZ", 64, b"PE", 0x8664, 2, 0x20B)
+    arch = 0x8664 if cpu == "x86_64" else 0xAA64
+    return struct.pack("<2s58xI4sH16xHH", b"MZ", 64, b"PE", arch, 2, 0x20B)
 
 
 class PackageTests(unittest.TestCase):

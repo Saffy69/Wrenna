@@ -25,6 +25,7 @@ TARGETS = {
     "x86_64-apple-darwin": "macos-x86_64",
     "aarch64-apple-darwin": "macos-arm64",
     "x86_64-pc-windows-msvc": "windows-x86_64",
+    "aarch64-pc-windows-msvc": "windows-arm64",
 }
 MAC_EXECUTABLE = "FORGE.app/Contents/MacOS/forge"
 GUIDES = {"LICENSE", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
@@ -42,7 +43,7 @@ def run_text(*args):
 
 def matches_target(data, platform):
     """Check the executable header before labeling the archive with rustc's host."""
-    if len(data) < 64:
+    if len(data) < 64 or platform not in TARGETS.values():
         return False
     system, cpu = platform.split("-")
     if system == "linux":
@@ -56,7 +57,8 @@ def matches_target(data, platform):
     return (
         data[:2] == b"MZ"
         and 64 <= pe <= len(data) - 26
-        and data[pe : pe + 6] == b"PE\x00\x00\x64\x86"
+        and data[pe : pe + 4] == b"PE\x00\x00"
+        and data[pe + 4 : pe + 6] == (b"\x64\x86" if cpu == "x86_64" else b"\x64\xaa")
         and struct.unpack_from("<H", data, pe + 22)[0] & 0x2002 == 0x0002  # executable, no DLL
         and data[pe + 24 : pe + 26] == b"\x0b\x02"
     )
@@ -166,6 +168,8 @@ def build_details(version, revision, target, binary):
         lines += ["", f"Highest glibc symbol version {highest}", "Direct dependencies", *libraries]
     if "apple" in target:
         lines.append("The app uses a local ad hoc signature. No Developer ID signing or notarization.")
+    if "windows" in target:
+        lines.append("The Windows executable is unsigned.")
     return "\n".join(lines) + "\n"
 
 
