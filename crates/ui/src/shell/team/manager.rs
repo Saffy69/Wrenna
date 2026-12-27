@@ -6,6 +6,7 @@ use forge_sessions::Summary;
 use std::cell::RefCell;
 
 mod attachments;
+mod controls;
 pub(super) mod files;
 mod panel;
 use attachments::Transfer;
@@ -23,6 +24,7 @@ enum Page {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
     Show(Page),
+    Previous,
     Close,
     Done,
     Create,
@@ -68,6 +70,7 @@ pub(in crate::shell) struct Manager {
     saved: Vec<Summary>,
     more: bool,
     selected: Option<(Uuid, String)>,
+    origin: Page,
     invitation: Option<Invitation>,
     mode: Option<Mode>,
     name: Option<Entity<InputState>>,
@@ -183,6 +186,37 @@ impl Manager {
         }
         self.focus(Some(action));
     }
+
+    fn handle_return(&self, field: Option<Action>) -> Option<Action> {
+        match field {
+            Some(Action::Path) => Some(Action::Confirm),
+            Some(Action::Title) => Some(Action::Name),
+            Some(Action::Name) if self.page == Page::Join => None,
+            Some(Action::Name) if self.mode.is_some() => None,
+            Some(Action::Name) => Some(Action::Open),
+            _ => self.focus.or_else(|| {
+                self.controls.borrow().iter().find_map(|(action, _)| {
+                    matches!(action, Action::Create | Action::Done).then_some(*action)
+                })
+            }),
+        }
+    }
+
+    fn adjacent(&self, reverse: bool) -> Option<Action> {
+        let controls = self.controls.borrow();
+        let group = controls.iter().map(|(action, _)| *action).filter(|action| {
+            matches!(
+                (self.focus, action),
+                (Some(Action::Show(_)), Action::Show(_)) | (Some(Action::Mode(_)), Action::Mode(_))
+            )
+        });
+        let mut choices: Vec<_> = group.collect();
+        if reverse {
+            choices.reverse();
+        }
+        let index = choices.iter().position(|a| Some(*a) == self.focus)?;
+        Some(choices[(index + 1) % choices.len()])
+    }
 }
 
 impl ForgeShell {
@@ -224,6 +258,12 @@ impl ForgeShell {
                     Ok(mut rows) => {
                         s.manager.more = rows.len() > count;
                         rows.truncate(count);
+                        if s.manager.focus == Some(Action::More)
+                            && let Some(first) = rows.get(s.manager.saved.len())
+                        {
+                            s.manager.scroll.scroll_to_item(s.manager.saved.len() + 1);
+                            s.manager.focus(Some(Action::Pick(first.id)));
+                        }
                         s.manager.saved = rows;
                     }
                     Err(e) => s.manager.error = e.to_string(),
@@ -255,6 +295,8 @@ impl ForgeShell {
             } else {
                 self.focus_handle.focus(window, cx);
             }
+        } else if let Some(field) = m.typing(window, cx) {
+            m.focus = Some(field);
         }
     }
 
@@ -282,12 +324,36 @@ impl ForgeShell {
         let typing = m.typing(window, cx);
         match key.key.as_str() {
             "escape" if m.file.is_some() && !m.busy && !m.transferring() => m.back(),
+            "escape" if m.file.is_none() && m.selected.is_some() && !m.busy => {
+                self.session_action(Action::Previous, cx)
+            }
             "escape" => self.open(None),
-            "enter" if typing == Some(Action::Path) => self.session_action(Action::Confirm, cx),
-            "tab" | "up" | "down" | "enter" if typing.is_some() || key.key != "enter" => {
+            "tab" | "up" | "down" => {
                 self.session_tab(key.modifiers.shift || key.key == "up", window, cx);
             }
-            "space" | "enter" if typing.is_none() => {
+            "left" | "right" if typing.is_none() => {
+                let Some(action) = m.adjacent(key.key == "left") else {
+                    return false;
+                };
+                self.session_action(action, cx);
+                if matches!(action, Action::Show(_)) {
+                    self.manager.focus(Some(action));
+                }
+            }
+            "enter" => {
+                if let Some(action) = m.handle_return(typing) {
+                    self.session_action(action, cx);
+                } else if typing == Some(Action::Name) {
+                    // Never connect, share history or read the clipboard while
+                    // finishing a name. Put focus on the actual consent button.
+                    m.focus(Some(match m.page {
+                        Page::Join if m.invitation.is_some() => Action::Join,
+                        Page::Join => Action::Paste,
+                        _ => Action::Open,
+                    }));
+                }
+            }
+            "space" if typing.is_none() => {
                 if let Some(action) = m.focus {
                     self.session_action(action, cx);
                 }
@@ -336,12 +402,26 @@ impl ForgeShell {
             Action::Resume => {
                 if let Some(id) = self.team.location.session {
                     m.navigate(Page::Saved);
+                    m.origin = Page::Current;
                     m.selected = Some((id, self.team.session.title.clone()));
                     m.mode = Some(Mode::Lan);
                     m.focus(Some(Action::Name));
                 }
             }
             Action::Show(page) => self.show_session_page(page, cx),
+            Action::Previous => {
+                if let Some((id, _)) = m.selected.take()
+                    && let Some(index) = m.saved.iter().position(|r| r.id == id)
+                {
+                    m.mode = None;
+                    m.scroll = Default::default();
+                    m.scroll.scroll_to_item(index + 1);
+                    m.focus(Some(Action::Pick(id)));
+                } else {
+                    let origin = m.origin;
+                    self.show_session_page(origin, cx);
+                }
+            }
             Action::Pick(id) => {
                 m.selected = m
                     .saved
@@ -499,5 +579,45 @@ mod tests {
         assert!(manager.controls.borrow().is_empty());
         assert_eq!(manager.focus, Some(Action::Title));
         assert_eq!(manager.mode, None);
+    }
+
+    #[test]
+    fn finishing_a_name_never_hosts_or_joins_a_session() {
+        let mut manager = Manager::default();
+        manager.navigate(Page::New);
+        assert_eq!(
+            manager.handle_return(Some(Action::Title)),
+            Some(Action::Name)
+        );
+        assert_eq!(
+            manager.handle_return(Some(Action::Name)),
+            Some(Action::Open)
+        );
+        for mode in [Mode::Lan, Mode::Internet] {
+            manager.mode = Some(mode);
+            assert_eq!(manager.handle_return(Some(Action::Name)), None);
+        }
+        manager.navigate(Page::Join);
+        assert_eq!(manager.handle_return(Some(Action::Name)), None);
+        manager.focus(Some(Action::Join));
+        assert_eq!(manager.handle_return(None), Some(Action::Join));
+    }
+
+    #[test]
+    fn arrow_keys_wrap_inside_the_selected_group() {
+        let mut manager = Manager::default();
+        let saved = Action::Show(Page::Saved);
+        let join = Action::Show(Page::Join);
+        let offline = Action::Mode(None);
+        let lan = Action::Mode(Some(Mode::Lan));
+        manager.controls.borrow_mut().extend(
+            [saved, join, Action::Title, offline, lan, Action::Close].map(|action| (action, None)),
+        );
+        manager.focus(Some(saved));
+        assert_eq!(manager.adjacent(true), Some(join));
+        manager.focus(Some(lan));
+        assert_eq!(manager.adjacent(false), Some(offline));
+        manager.focus(Some(Action::Close));
+        assert_eq!(manager.adjacent(false), None);
     }
 }

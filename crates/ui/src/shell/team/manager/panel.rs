@@ -1,6 +1,8 @@
 //! Keep sheet navigation and the primary action visible on short displays.
 //! Scroll only the content between them, including permission details.
 use super::*;
+use controls::{compact, group, group_fill, rule, symbol};
+use gpui::Role;
 use session::Status;
 
 const ARCHIVE_NOTICE: &str = "Session history and attached files are stored in plaintext, both locally and in the archive. Anyone with the file can read and keep a copy.";
@@ -17,147 +19,73 @@ fn paragraph(u: &Ui, text: impl Into<SharedString>) -> Div {
 fn network(mode: Mode) -> &'static str {
     match mode {
         Mode::Lan => {
-            "LAN only · Direct encrypted connection without relays. The invite includes local addresses. Peers can see each other’s network addresses."
+            "LAN connections are encrypted and direct, without relays. Invites include local addresses. Peers can see each other’s network addresses."
         }
         Mode::Internet => {
-            "Internet · Peers may see each other’s addresses. Public n0 relays help connect and may carry encrypted traffic. Operators can see IPs, endpoint IDs, timing and sizes. Availability varies."
+            "Internet peers may see each other’s addresses. Public n0 relays help connect and may carry encrypted traffic. Operators can see IPs, endpoint IDs, timing and sizes. Availability varies."
         }
     }
 }
 
-fn metadata(row: &Summary) -> String {
-    let date = chrono::DateTime::from_timestamp_millis(row.updated_at)
+fn date(row: &Summary) -> String {
+    chrono::DateTime::from_timestamp_millis(row.updated_at)
         .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%b %-d, %Y · %H:%M")
-                .to_string()
+            let local = d.with_timezone(&chrono::Local);
+            let today = chrono::Local::now().date_naive();
+            let format = match (today - local.date_naive()).num_days() {
+                0 => "Today at %H:%M",
+                1 => "Yesterday at %H:%M",
+                _ => "%b %-d, %Y at %H:%M",
+            };
+            local.format(format).to_string()
         })
-        .unwrap_or_else(|| "Unknown date".into());
+        .unwrap_or_else(|| "Unknown date".into())
+}
+
+fn count(row: &Summary) -> String {
     format!(
-        "{date}   ·   {} {}",
+        "{} {}",
         row.count,
         if row.count == 1 { "entry" } else { "entries" }
     )
 }
 
-type Button = gpui::Stateful<Div>;
+fn session_label(u: &Ui, name: &str, detail: impl Into<SharedString>) -> Div {
+    row()
+        .min_w_0()
+        .flex_1()
+        .gap(u.p(11.))
+        .child(
+            row()
+                .size(u.p(34.))
+                .flex_none()
+                .rounded_full()
+                .justify_center()
+                .bg(u.active().opacity(0.12))
+                .child(u.mark("chat", 19., u.active())),
+        )
+        .child(
+            col()
+                .flex_1()
+                .gap(u.p(2.))
+                .child(
+                    u.label(name.to_owned(), 14., u.text_primary)
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(u.sub(detail)),
+        )
+}
+
+fn note(u: &Ui, icon: &str, message: impl Into<SharedString>) -> Div {
+    row()
+        .flex_none()
+        .items_start()
+        .gap(u.p(8.))
+        .child(u.mark(icon, 16., u.text_secondary).mt(u.p(1.)))
+        .child(paragraph(u, message).flex_1().min_w_0())
+}
 
 impl Manager {
-    // Only controls actually rendered on this page participate in tab order.
-    // row is the direct child of the scroll container, if any.
-    fn control(
-        &self,
-        u: &Ui,
-        action: Action,
-        label: impl Into<SharedString>,
-        row: Option<usize>,
-        cx: &mut Context<ForgeShell>,
-    ) -> Button {
-        self.controls.borrow_mut().push((action, row));
-        u.choice(
-            format!("live-{action:?}"),
-            Some(gpui::transparent_black()),
-            cx,
-            move |s, cx| s.session_action(action, cx),
-        )
-        .role(gpui::Role::Button)
-        .aria_label(label.into())
-        .hover(|s| s.opacity(0.8))
-        .flex_none()
-        .justify_center()
-        .when(self.focus == Some(action), |d| {
-            d.shadow(vec![gpui::BoxShadow {
-                color: u.border_focus,
-                offset: Default::default(),
-                blur_radius: px(0.),
-                spread_radius: u.p(2.),
-                inset: false,
-            }])
-        })
-    }
-
-    fn button(
-        &self,
-        u: &Ui,
-        action: Action,
-        label: &'static str,
-        primary: bool,
-        cx: &mut Context<ForgeShell>,
-    ) -> Button {
-        let fill = if primary {
-            u.color(0x126ed7, 0x0669d5)
-        } else {
-            u.bg_elevated
-        };
-        let color = if primary {
-            gpui::white()
-        } else {
-            u.text_primary
-        };
-        self.control(u, action, label, None, cx)
-            .bg(fill)
-            .border_1()
-            .border_color(u.hairline())
-            .px(u.p(13.))
-            .h(u.p(34. * u.type_scale))
-            .child(u.label(label, 13., color).font_weight(FontWeight::MEDIUM))
-    }
-
-    fn segmented(
-        &self,
-        u: &Ui,
-        items: &[(Action, &'static str)],
-        selected: Action,
-        index: Option<usize>,
-        cx: &mut Context<ForgeShell>,
-    ) -> Div {
-        let mut bar = row()
-            .flex_none()
-            .gap(u.p(3.))
-            .p(u.p(3.))
-            .rounded(u.p(10.))
-            .bg(u.hover());
-        for &(action, label) in items {
-            let on = selected == action;
-            bar = bar.child(
-                self.control(u, action, label, index, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .h(u.p(30. * u.type_scale))
-                    .aria_selected(on)
-                    .when(on, |d| {
-                        d.bg(u.selected_row())
-                            .when(self.focus != Some(action), |d| d.shadow_sm())
-                    })
-                    .child(
-                        u.label(
-                            label,
-                            13.,
-                            if on { u.text_primary } else { u.text_secondary },
-                        )
-                        .font_weight(if on {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        }),
-                    ),
-            );
-        }
-        bar
-    }
-
-    fn input(&self, u: &Ui, action: Action, label: &'static str) -> Div {
-        let mut field = col()
-            .flex_1()
-            .gap(u.p(6.))
-            .child(u.text(label).font_weight(FontWeight::MEDIUM));
-        if let Some(input) = self.field(action) {
-            self.controls.borrow_mut().push((action, Some(0)));
-            field = field.child(Input::new(input));
-        }
-        field
-    }
-
     fn file_panel(
         &self,
         u: &Ui,
@@ -170,7 +98,6 @@ impl Manager {
             return body
                 .items_center()
                 .justify_center()
-                .flex_1()
                 .child(u.mark("checked", 34., u.status_success))
                 .child(u.title("File saved"));
         }
@@ -201,12 +128,16 @@ impl Manager {
             ),
         };
         body.child(
-            row()
-                .flex_none()
-                .items_end()
-                .gap(u.p(12.))
-                .child(self.input(u, Action::Path, label))
-                .child(self.button(u, Action::Browse, "Browse…", false, cx)),
+            group(u)
+                .p(u.p(13.))
+                .gap(u.p(8.))
+                .child(u.text(label).font_weight(FontWeight::MEDIUM))
+                .child(
+                    row()
+                        .gap(u.p(10.))
+                        .child(self.input(u, Action::Path, label))
+                        .child(self.button(u, Action::Browse, "Browse…", false, cx)),
+                ),
         )
         .when_some(
             match op {
@@ -228,61 +159,93 @@ impl Manager {
         )
         .child(paragraph(u, detail))
         .child(
-            col()
-                .flex_none()
+            group(u)
                 .gap(u.p(5.))
-                .rounded(u.p(10.))
-                .bg(u.hover())
                 .p(u.p(14.))
-                .child(u.title(title))
+                .child(
+                    row()
+                        .gap(u.p(7.))
+                        .child(u.mark("lock", 16., u.text_secondary))
+                        .child(u.text(title).font_weight(FontWeight::SEMIBOLD)),
+                )
                 .child(paragraph(u, note)),
         )
     }
 
     fn library(&self, u: &Ui, mut body: Div, cx: &mut Context<ForgeShell>) -> Div {
-        if self.saved.is_empty() && !self.busy && self.error.is_empty() {
+        if self.saved.is_empty() {
+            if self.busy || !self.error.is_empty() {
+                return body;
+            }
             return body.child(
-                col()
-                    .flex_1()
-                    .justify_center()
+                group(u)
                     .items_center()
-                    .gap(u.p(9.))
-                    .child(u.tile("chat", 52., u.active()))
-                    .child(u.title("No saved sessions yet"))
-                    .child(paragraph(
-                        u,
-                        "Start offline, host a group or join with an invite.",
-                    ))
-                    .child(paragraph(u, "History saves automatically on this device.")),
+                    .py(u.p(20.))
+                    .gap(u.p(5.))
+                    .child(u.mark("chat", 34., u.text_muted).mb(u.p(3.)))
+                    .child(u.title("No saved sessions"))
+                    .child(
+                        paragraph(u, "New sessions are saved automatically on this device.")
+                            .text_center()
+                            .px(u.p(12.)),
+                    ),
             );
         }
-        body = body.child(
-            u.sub("Saved on this device  ·  Most recent first")
-                .flex_none(),
+
+        // Keep each row a direct child so keyboard selection can scroll it
+        // into view, while drawing just one rounded group around the list.
+        body = body.gap_0().child(
+            row()
+                .flex_none()
+                .mb(u.p(8.))
+                .mx(u.p(2.))
+                .child(u.text("On this device").font_weight(FontWeight::SEMIBOLD))
+                .child(space())
+                .when(self.saved.len() > 1, |d| {
+                    d.child(u.sub("Most recent first"))
+                }),
         );
         for (i, r) in self.saved.iter().enumerate() {
+            let when = date(r);
+            let entries = count(r);
+            let last = i + 1 == self.saved.len();
+            let focused = self.focus == Some(Action::Pick(r.id));
+            let fill = if focused { u.select() } else { group_fill(u) };
             body = body.child(
                 self.control(u, Action::Pick(r.id), r.title.clone(), Some(i + 1), cx)
+                    .aria_description(format!("{when}, {entries}"))
+                    .aria_selected(focused)
                     .tooltip(u.hint(r.title.clone()))
                     .gap(u.p(12.))
-                    .px(u.p(12.))
-                    .py(u.p(10.))
-                    .border_1()
+                    .px(u.p(13.))
+                    .py(u.p(11.))
+                    .rounded_none()
+                    .bg(fill)
+                    .hover(|d| d.bg(fill.blend(u.active().opacity(0.08))))
+                    .border_x_1()
                     .border_color(u.hairline())
-                    .child(u.mark("chat", 21., u.active()))
-                    .child(
-                        col()
-                            .flex_1()
-                            .gap(u.p(3.))
-                            .child(u.title(r.title.clone()))
-                            .child(u.sub(metadata(r))),
-                    )
-                    .child(u.mark("right", 15., u.text_secondary)),
+                    .when(i == 0, |d| d.rounded_t(u.p(11.)).border_t_1())
+                    .when(last, |d| d.rounded_b(u.p(11.)).border_b_1())
+                    .when(!last, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left(u.p(58.))
+                                .right(u.p(13.))
+                                .h(px(1.))
+                                .bg(u.hairline()),
+                        )
+                    })
+                    .child(session_label(u, &r.title, when))
+                    .child(u.sub(entries).flex_none())
+                    .child(u.mark("right", 15., u.text_muted)),
             );
         }
         if self.more {
             body = body.child(
                 self.control(u, Action::More, "Show more", Some(self.saved.len() + 1), cx)
+                    .mt(u.p(8.))
                     .py(u.p(6.))
                     .child(u.label("Show more", 13., u.active())),
             );
@@ -291,82 +254,80 @@ impl Manager {
     }
 
     fn setup(&self, u: &Ui, body: Div, cx: &mut Context<ForgeShell>) -> Div {
-        let title = if let Some((_, title)) = &self.selected {
-            col()
-                .flex_1()
-                .gap(u.p(5.))
+        let identity = if let Some((id, title)) = &self.selected {
+            let metadata = self
+                .saved
+                .iter()
+                .find(|r| r.id == *id)
+                .map(|r| format!("{}  ·  {}", date(r), count(r)))
+                .unwrap_or_else(|| "Saved on this device".to_owned());
+            row()
+                .px(u.p(14.))
+                .py(u.p(if compact(u) { 7. } else { 11. }))
+                .gap(u.p(12.))
                 .child(
-                    row().gap(u.p(6.)).child(u.sub("Saved session")).child(
-                        self.control(u, Action::Export, "Export session", Some(0), cx)
-                            .px(u.p(6.))
-                            .py(u.p(3.))
-                            .child(u.label("Export…", 13., u.active())),
-                    ),
+                    session_label(u, title, metadata)
+                        .id("selected-session")
+                        .tooltip(u.hint(title.clone())),
                 )
-                .child(
-                    paragraph(u, title.clone())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(u.text_primary),
-                )
+                .child(self.button(u, Action::Export, "Export…", false, cx))
         } else {
-            self.input(u, Action::Title, "Session name")
+            self.field_row(u, Action::Title, "Session name")
         };
         let body = body
             .child(
-                row()
-                    .items_start()
-                    .flex_none()
-                    .gap(u.p(14.))
-                    .child(title)
-                    .child(self.input(u, Action::Name, "Display name")),
+                group(u)
+                    .child(identity)
+                    .child(rule(u))
+                    .child(self.field_row(u, Action::Name, "Display name")),
             )
-            .child(self.segmented(
-                u,
-                &[
-                    (Action::Mode(None), "Offline"),
-                    (Action::Mode(Some(Mode::Lan)), "Host on LAN"),
-                    (Action::Mode(Some(Mode::Internet)), "Host on Internet"),
-                ],
-                Action::Mode(self.mode),
-                Some(1),
-                cx,
-            ));
+            .child(
+                col()
+                    .flex_none()
+                    .gap(u.p(if compact(u) { 4. } else { 7. }))
+                    .child(
+                        u.text("Connection")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .ml(u.p(2.)),
+                    )
+                    .child(group(u).child(self.modes(u, cx))),
+            );
         if let Some(mode) = self.mode {
-            body.child(paragraph(u,network(mode)))
-                .child(paragraph(u,"Hosting creates a fresh invite. Anyone with it can read and keep the entire history, including offline messages and files. Share privately. Names are unverified.").text_color(u.text_primary))
+            body.child(note(u, "globe", network(mode)))
+                .child(note(u, "lock", "Anyone with the new invite can read and keep all history, including offline messages and files. Share privately. Names are unverified."))
         } else {
-            body.child(paragraph(u, "Work on this device without connecting. Messages and files save locally. You can host later to share the entire session."))
+            body.child(note(u, "info", "Messages and files save on this device. You can host later to share the entire session."))
         }
     }
 
     fn joining(&self, u: &Ui, body: Div, cx: &mut Context<ForgeShell>) -> Div {
-        let body = body.child(
-            row()
-                .flex_none()
-                .items_end()
-                .gap(u.p(12.))
-                .child(self.input(u, Action::Name, "Display name"))
-                .child(self.button(
-                    u,
-                    Action::Paste,
-                    if self.invitation.is_some() {
-                        "Replace invite"
-                    } else {
-                        "Paste invite"
-                    },
-                    false,
-                    cx,
-                )),
-        );
+        let mut identity = group(u).child(self.field_row(u, Action::Name, "Display name"));
         let Some(review) = &self.invitation else {
-            return body.child(paragraph(u,"Copy a private invite from the host, then choose Paste invite to review it here. Forge checks it offline. Only Join starts a connection."));
+            return body.child(identity)
+                .child(note(u, "link", "Copy a private invite from a host you trust. Forge checks the invite offline so you can review it before connecting."));
         };
-        let body = body.child(paragraph(u, network(review.invite.mode())));
+        let network_name = match review.invite.mode() {
+            Mode::Lan => "LAN invite",
+            Mode::Internet => "Internet invite",
+        };
+        identity = identity.child(rule(u)).child(
+            row()
+                .px(u.p(14.))
+                .py(u.p(10.))
+                .gap(u.p(10.))
+                .child(u.mark("link", 17., u.active()))
+                .child(u.text(network_name).font_weight(FontWeight::MEDIUM))
+                .child(space())
+                .child(self.button(u, Action::Paste, "Replace invite", false, cx)),
+        );
+        let body = body
+            .child(identity)
+            .child(note(u, "globe", network(review.invite.mode())));
         if let Some(title) = &review.saved {
             body.child(paragraph(u,format!("Saved here · {title}")).text_color(u.text_primary).font_weight(FontWeight::SEMIBOLD))
-                .child(paragraph(u,"Joining merges this history and shares all local messages and files, including offline additions, with the host and participants. They can keep copies. Names are unverified."))
+                .child(note(u, "lock", "Joining merges this history and shares all local messages and files, including offline additions, with the host and participants. They can keep copies. Names are unverified."))
         } else {
-            body.child(paragraph(u,"Joining saves the group’s history and files here. Everyone in the session can keep your messages, files and display name. Names are unverified."))
+            body.child(note(u, "lock", "Joining saves the group’s history and files here. Everyone in the session can keep your messages, files and display name. Names are unverified."))
         }
     }
 }
@@ -382,43 +343,50 @@ impl ForgeShell {
             s.title.clone()
         };
         body = body.child(
-            row()
-                .flex_none()
-                .gap(u.p(12.))
+            group(u)
                 .child(
-                    col()
-                        .flex_1()
-                        .gap(u.p(4.))
+                    row()
+                        .gap(u.p(12.))
+                        .px(u.p(14.))
+                        .py(u.p(11.))
                         .child(
-                            u.title(title.clone())
+                            session_label(u, &title, format!("{}  ·  As {}", s.label(), s.name))
                                 .id("current-session-title")
-                                .tooltip(u.hint(title)),
+                                .tooltip(u.hint(format!("{} · {}", title, s.name))),
                         )
-                        .child(
-                            u.sub(format!("{}  ·  As {}", s.label(), s.name))
-                                .id("current-session-name")
-                                .tooltip(u.hint(s.name.clone())),
-                        ),
+                        .when(t.loaded && !s.connected(), |d| {
+                            d.child(self.manager.button(u, Action::Export, "Export…", false, cx))
+                        }),
                 )
                 .when(t.loaded && !s.connected(), |d| {
-                    d.child(self.manager.button(u, Action::Export, "Export…", false, cx))
-                        .child(
-                            self.manager
-                                .button(u, Action::Resume, "Host session…", false, cx),
-                        )
+                    d.child(rule(u)).child(
+                        row()
+                            .px(u.p(14.))
+                            .py(u.p(9.))
+                            .gap(u.p(10.))
+                            .child(u.text("Invite others to this session"))
+                            .child(space())
+                            .child(self.manager.button(
+                                u,
+                                Action::Resume,
+                                "Host session…",
+                                false,
+                                cx,
+                            )),
+                    )
                 }),
         );
         if !t.error.is_empty() {
             body = body.child(paragraph(u, t.error.clone()).text_color(u.status_error));
         }
         if s.invite.is_some() {
-            body = body.child(paragraph(u,"Keep the invite private, including in clipboard history. It grants full history and file access until you end hosting. Everyone keeps their local copy."));
+            body = body.child(note(u, "lock", "Keep the invite private, including in clipboard history. It grants full history and file access until you end hosting. Everyone keeps their local copy."));
         }
         if !live {
             return body.child(paragraph(u, if s.connected() {
                 "Waiting for the encrypted connection and history sync."
             } else if t.loaded {
-                "Changes save locally. Host with a fresh invite or join with one from the new host."
+                "Changes save on this device. To rejoin a group, ask the host for a fresh invite."
             } else {
                 "No history open. Try a fresh invite or return to local chat."
             }));
@@ -455,56 +423,73 @@ impl ForgeShell {
         let s = &t.session;
         m.controls.borrow_mut().clear();
         let title = match m.file.as_ref().map(|f| f.op) {
-            Some(FileOp::Transfer(Transfer::Attach(..), _)) => "Attach file",
-            Some(FileOp::Transfer(Transfer::Save(..), _)) => "Save attachment",
-            Some(FileOp::Archive(Archive::Import)) => "Import session",
-            Some(FileOp::Archive(Archive::Export(_))) => "Export session",
-            None => "Live sessions",
+            Some(FileOp::Transfer(Transfer::Attach(..), _)) => "Attach File",
+            Some(FileOp::Transfer(Transfer::Save(..), _)) => "Save Attachment",
+            Some(FileOp::Archive(Archive::Import)) => "Import Session",
+            Some(FileOp::Archive(Archive::Export(_))) => "Export Session",
+            None if m.selected.is_some() => "Session Settings",
+            None => "Live Sessions",
         };
-        let mut panel = panel
-            .h(u.p((u.height - 48.).min(if m.transferring() { 450. } else { 510. })))
-            .child(
-                row()
-                    .flex_none()
-                    .px(u.p(22.))
-                    .h(u.p(65.))
-                    .gap(u.p(11.))
-                    .child(u.mark(
-                        if m.transferring() { "file" } else { "team" },
-                        24.,
-                        u.active(),
-                    ))
-                    .child(
-                        u.label(title, 20., u.text_primary)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(space())
-                    .child(
-                        m.control(u, Action::Close, "Close", None, cx)
-                            .size(u.p(30.))
-                            .tooltip(u.hint("Close  ·  Esc"))
-                            .child(u.icon("close", 16.)),
-                    ),
-            );
-        if !s.connected() && m.file.is_none() {
-            let mut tabs = Vec::new();
-            if t.location.session.is_some() {
-                tabs.push((Action::Show(Page::Current), "Current"));
-            }
-            tabs.extend([
-                (Action::Show(Page::Saved), "Saved"),
-                (Action::Show(Page::New), "New session"),
-                (Action::Show(Page::Join), "Join"),
-            ]);
-            panel = panel.child(div().flex_none().px(u.p(22.)).child(m.segmented(
-                u,
-                &tabs,
-                Action::Show(m.page),
-                None,
-                cx,
-            )));
+        let short = compact(u);
+        let mut header = row()
+            .flex_none()
+            .mx(u.p(22.))
+            .mt(u.p(if short { 12. } else { 19. }))
+            .gap(u.p(11.));
+        let title = u
+            .label(title, 18., u.text_primary)
+            .font_weight(FontWeight::SEMIBOLD);
+        if m.file.is_none() && m.selected.is_some() {
+            let back = if m.origin == Page::Current {
+                "Current"
+            } else {
+                "Saved"
+            };
+            header = header
+                .child(
+                    m.control(u, Action::Previous, format!("Back to {back}"), None, cx)
+                        .w(u.p(86. * u.type_scale))
+                        .justify_start()
+                        .h(u.p(32.))
+                        .gap(u.p(3.))
+                        .tooltip(u.hint("Back  ·  Esc"))
+                        .child(u.mark("left", 18., u.active()))
+                        .child(
+                            u.label(back, 14., u.active())
+                                .font_weight(FontWeight::MEDIUM),
+                        ),
+                )
+                .child(space())
+                .child(title)
+                .child(space())
+                .child(div().w(u.p(86. * u.type_scale)));
+        } else {
+            let icon = match m.file.as_ref().map(|f| f.op) {
+                Some(FileOp::Archive(Archive::Export(_))) => "share",
+                Some(FileOp::Archive(Archive::Import)) => "save",
+                Some(FileOp::Transfer(..)) => "file",
+                None => "team-fill",
+            };
+            header = header.child(symbol(u, icon)).child(title);
         }
-        let body = col().px(u.p(24.)).py(u.p(18.)).gap(u.p(13.));
+        // Shrink-wrap short pages. Only the middle child may shrink, so both
+        // navigation and actions survive a short window or larger type.
+        let mut panel = panel
+            .w(u.p((u.width - 32.).min(500. * u.type_scale.max(1.))))
+            .max_h(u.p((u.height - 44.).min(590. * u.type_scale.max(1.))))
+            .rounded(u.p(18.))
+            .child(header);
+        if !s.connected() && m.file.is_none() && m.selected.is_none() {
+            panel = panel.child(
+                m.tabs(u, t.location.session.is_some(), cx)
+                    .mt(u.p(if short { 10. } else { 16. })),
+            );
+        }
+        let body = col()
+            .px(u.p(22.))
+            .pt(u.p(if short { 10. } else { 17. }))
+            .pb(u.p(if short { 9. } else { 18. }))
+            .gap(u.p(if short { 8. } else { 14. }));
         let body = if let Some(file) = &m.file {
             m.file_panel(u, body, file.op, t, cx)
         } else {
@@ -516,15 +501,13 @@ impl ForgeShell {
             }
         };
         panel = panel.child(
-            div()
+            col()
                 .relative()
-                .flex_1()
-                .min_h_0()
                 .overflow_hidden()
                 .child(
                     body.id("session-body")
-                        .absolute()
-                        .inset_0()
+                        .role(Role::Group)
+                        .aria_label("Session details")
                         .track_scroll(&m.scroll)
                         .overflow_y_scroll(),
                 )
@@ -533,6 +516,8 @@ impl ForgeShell {
         if !m.error.is_empty() {
             panel = panel.child(
                 paragraph(u, m.error.clone())
+                    .id("session-error")
+                    .role(Role::Alert)
                     .text_color(u.status_error)
                     .px(u.p(24.))
                     .pb(u.p(10.)),
@@ -542,6 +527,7 @@ impl ForgeShell {
             panel = panel.child(
                 div()
                     .id("archive-notice")
+                    .role(Role::Status)
                     .flex_none()
                     .px(u.p(24.))
                     .pb(u.p(10.))
@@ -553,15 +539,21 @@ impl ForgeShell {
             .flex_none()
             .border_t_1()
             .border_color(u.hairline())
-            .gap(u.p(10.))
+            .gap(u.p(9.))
             .px(u.p(22.))
-            .py(u.p(14.));
+            .py(u.p(if short { 10. } else { 15. }));
+        if m.busy {
+            return panel.child(
+                footer
+                    .child(u.sub("Working…"))
+                    .child(space())
+                    .child(m.button(u, Action::Close, "Close", false, cx)),
+            );
+        }
         if let Some(file) = &m.file {
             footer = footer.child(space());
             return panel.child(if !m.notice.is_empty() {
                 footer.child(m.button(u, Action::Done, "Done", true, cx))
-            } else if m.busy {
-                footer.child(u.sub("Working…"))
             } else {
                 footer
                     .child(m.button(u, Action::Back, "Cancel", false, cx))
@@ -579,75 +571,77 @@ impl ForgeShell {
                     ))
             });
         }
-        if t.location.session.is_some() && !s.connected() {
-            footer = footer.child(m.button(u, Action::Local, "Return to local chat", false, cx));
-        }
-        footer = footer.child(space());
-        if m.busy {
-            footer = footer.child(u.sub("Working…"));
-        } else {
-            footer = match m.page {
-                Page::Current => {
-                    if s.connected() {
-                        footer = footer.child(m.button(
-                            u,
-                            Action::Stop,
-                            match s.status {
-                                Status::Hosting => "End hosting",
-                                Status::Connecting => "Cancel connection",
-                                _ => "Disconnect",
-                            },
-                            false,
-                            cx,
-                        ));
-                    }
-                    if s.invite.is_some() {
-                        footer.child(m.button(
-                            u,
-                            Action::Copy,
-                            if t.copied {
-                                "Invite copied"
-                            } else {
-                                "Copy invite"
-                            },
-                            true,
-                            cx,
-                        ))
-                    } else {
-                        footer.child(m.button(u, Action::Done, "Done", true, cx))
-                    }
-                }
-                Page::Saved if m.selected.is_none() => footer
-                    .child(m.button(u, Action::Import, "Import…", false, cx))
-                    .child(m.button(u, Action::Create, "New session", true, cx)),
-                Page::New | Page::Saved => footer.child(m.button(
+        if m.page == Page::Current {
+            if s.connected() {
+                footer = footer.child(m.button(
                     u,
-                    Action::Open,
-                    match (m.mode, m.selected.is_some()) {
-                        (None, false) => "Create offline",
-                        (None, true) => "Open offline",
-                        (Some(_), true) => "Host & share history",
-                        (Some(_), false) => "Start hosting",
+                    Action::Stop,
+                    match s.status {
+                        Status::Hosting => "End hosting",
+                        Status::Connecting => "Cancel connection",
+                        _ => "Disconnect",
+                    },
+                    false,
+                    cx,
+                ));
+            } else if t.location.session.is_some() {
+                footer =
+                    footer.child(m.button(u, Action::Local, "Return to local chat", false, cx));
+            }
+            footer = footer.child(space());
+            if s.invite.is_some() {
+                footer = footer.child(m.button(
+                    u,
+                    Action::Copy,
+                    if t.copied {
+                        "Invite copied"
+                    } else {
+                        "Copy invite"
+                    },
+                    false,
+                    cx,
+                ));
+            }
+            return panel.child(footer.child(m.button(u, Action::Done, "Done", true, cx)));
+        }
+        if m.page == Page::Saved && m.selected.is_none() {
+            footer = footer.child(m.button(u, Action::Import, "Import…", false, cx));
+        }
+        footer = footer
+            .child(space())
+            .child(m.button(u, Action::Close, "Cancel", false, cx));
+        footer = match m.page {
+            Page::Current => unreachable!("current session has a dedicated footer"),
+            Page::Saved if m.selected.is_none() => {
+                footer.child(m.button(u, Action::Create, "New session", true, cx))
+            }
+            Page::New | Page::Saved => footer.child(m.button(
+                u,
+                Action::Open,
+                match (m.mode, m.selected.is_some()) {
+                    (None, false) => "Create offline",
+                    (None, true) => "Open offline",
+                    (Some(_), true) => "Host & share history",
+                    (Some(_), false) => "Start hosting",
+                },
+                true,
+                cx,
+            )),
+            Page::Join => match &m.invitation {
+                Some(review) => footer.child(m.button(
+                    u,
+                    Action::Join,
+                    if review.saved.is_some() {
+                        "Join & share history"
+                    } else {
+                        "Join session"
                     },
                     true,
                     cx,
                 )),
-                Page::Join => match &m.invitation {
-                    Some(review) => footer.child(m.button(
-                        u,
-                        Action::Join,
-                        if review.saved.is_some() {
-                            "Join & share history"
-                        } else {
-                            "Join session"
-                        },
-                        true,
-                        cx,
-                    )),
-                    None => footer.child(u.sub("Only paste invites from people you trust.")),
-                },
-            };
-        }
+                None => footer.child(m.button(u, Action::Paste, "Paste invite", true, cx)),
+            },
+        };
         panel.child(footer)
     }
 }
