@@ -1,5 +1,5 @@
 //! Exercise the actual packaged window in a disposable Sierra profile.
-//! Keep input fixed and local. No editing, account or network commands.
+//! Only transient edits. No save, account or network commands.
 
 use anyhow::{Result, ensure};
 use forge_app_core::AppCore;
@@ -9,8 +9,12 @@ use parking_lot::Mutex;
 use std::time::Duration;
 
 async fn press(window: AnyWindowHandle, key: &str, cx: &mut AsyncApp) -> Result<()> {
+    send(window, &format!("secondary-{key}"), cx).await
+}
+
+async fn send(window: AnyWindowHandle, chord: &str, cx: &mut AsyncApp) -> Result<()> {
     let os = cx.update(|cx| cx.platform_info().os);
-    let stroke = Keystroke::parse_with_os(&format!("secondary-{key}"), os)?;
+    let stroke = Keystroke::parse_with_os(chord, os)?;
     window.update(cx, |_, window, cx| window.dispatch_keystroke(stroke, cx))?;
     // Let deferred actions and focus changes finish before the next key.
     cx.background_executor()
@@ -55,6 +59,30 @@ pub(super) async fn shortcuts(
             "Terminal shortcut did not toggle the panel"
         );
     }
+    if cx.update(|cx| cx.platform_info().os) == gpui::OperatingSystem::Mac {
+        ensure!(
+            cx.update(|cx| cx.get_menus().is_some_and(|menus| menus.len() == 6)),
+            "Native menu bar was not installed"
+        );
+    }
+
+    // The quit guard must consume the next workspace shortcut. Escape
+    // dismisses it without discarding the edit. This runs in Sierra only.
+    send(window, "x", cx).await?;
+    press(window, "q", cx).await?;
+    press(window, "1", cx).await?;
+    ensure!(
+        core.lock().layout().active_environment == View::Editor,
+        "Quit did not present the unsaved changes dialog"
+    );
+    send(window, "escape", cx).await?;
+    press(window, "1", cx).await?;
+    ensure!(
+        core.lock().layout().active_environment == View::MissionControl,
+        "Could not cancel Quit"
+    );
+    press(window, "2", cx).await?;
     tracing::info!("FORGE workspace, palette and terminal shortcuts verified");
+    tracing::info!("FORGE unsaved changes guard verified");
     Ok(())
 }

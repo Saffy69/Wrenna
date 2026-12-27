@@ -195,6 +195,7 @@ fn main() -> Result<()> {
                 });
                 observer.detach();
                 let shell = view.downgrade();
+                forge_ui::shell::install_desktop_menus(shell.clone(), cx);
                 window.on_window_should_close(cx, move |_, cx| {
                     shell.update(cx, |s, cx| s.allow_close(cx)).unwrap_or(true)
                 });

@@ -34,6 +34,7 @@ def open_window(binary, project, profile, *args, shortcuts=False):
     required = ["FORGE first frame recorded", "FORGE smoke test exiting cleanly"]
     if shortcuts:
         required.append("FORGE workspace, palette and terminal shortcuts verified")
+        required.append("FORGE unsaved changes guard verified")
     if (
         result.returncode
         or not all(marker in log for marker in required)
@@ -110,7 +111,7 @@ def smoke(binary):
         if selected.read_bytes() != b"# Trails\n":
             raise RuntimeError("Opening the file changed its contents")
         open_window(binary, project, profile, "--sierra", shortcuts=True)
-        print("Verified all seven workspace shortcuts, theme switching and terminal visibility")
+        print("Verified workspace shortcuts, theme, terminal and unsaved changes on Quit")
         example = profile / "data" / "example"
         verify_database(example / "forge.db")
         source = example / "Examples" / "Sierra" / "src" / "main.rs"

@@ -29,6 +29,7 @@ mod formatting;
 mod gutter;
 mod images;
 mod keyboard;
+mod menus;
 mod missions;
 mod navigation;
 mod overlay;
@@ -43,6 +44,7 @@ mod tools;
 use design::*;
 pub use design::{Artwork, register_fonts};
 use editor::{Pane, Workspace};
+pub use menus::install_desktop_menus;
 
 const GUTTER: f32 = 1.;
 
@@ -928,6 +930,9 @@ impl Render for ForgeShell {
             .rounded_br(u.corners.bottom_right)
             .text_color(u.text_primary)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_, _: &menus::MinimizeForge, window, _| {
+                window.minimize_window();
+            }))
             .capture_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(move |s, e: &gpui::MouseMoveEvent, _, cx| {
                 if let Some(d) = &mut s.ui.drag {
@@ -961,6 +966,7 @@ impl Render for ForgeShell {
                 };
             }
             bind!(
+                menus::ShowSettings => "env.settings",
                 ToggleCommandPalette => "palette.toggle",
                 SwitchMissionControl => "env.mission_control",
                 SwitchEditor => "env.editor",
@@ -975,6 +981,19 @@ impl Render for ForgeShell {
                 ToggleRightDock => "dock.toggle_right",
                 ToggleSplitPanel => "layout.toggle_split",
             );
+            root = root
+                .on_action(cx.listener(|s, _: &menus::OpenProject, _, cx| {
+                    s.open(Some(Sheet::Projects));
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|s, _: &menus::FindProjectFile, _, cx| {
+                    s.switch_picker(Sheet::Files);
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|s, _: &menus::ShowShortcuts, _, cx| {
+                    s.open(Some(Sheet::Shortcuts));
+                    cx.notify();
+                }));
         } else if self.ui.sheet.is_some_and(Sheet::is_picker) {
             root = root
                 .key_context("CommandPalette")
