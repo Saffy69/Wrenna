@@ -1,3 +1,5 @@
+mod cli;
+
 use anyhow::Result;
 use forge_app_core::{AppCore, AsyncRuntimeBridge};
 use forge_storage::ForgePaths;
@@ -29,11 +31,22 @@ fn startup_paths(smoke: bool, profile: Option<PathBuf>) -> Result<ForgePaths> {
 }
 
 fn main() -> Result<()> {
+    let options = match cli::parse(env::args_os().skip(1))? {
+        cli::Launch::Version => {
+            println!("FORGE {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        cli::Launch::Help => {
+            print!("{}", cli::HELP);
+            return Ok(());
+        }
+        cli::Launch::Desktop(options) => options,
+    };
     let metrics = Arc::new(Mutex::new(StartupMetrics::start()));
     forge_telemetry::init_logging();
 
-    let smoke_mode = env::args_os().skip(1).any(|arg| arg == "--smoke-exit");
-    let sierra = env::args_os().skip(1).any(|arg| arg == "--sierra");
+    let smoke_mode = options.smoke;
+    let sierra = options.sierra;
     let mut paths = startup_paths(
         smoke_mode,
         env::var_os("FORGE_SMOKE_DIR").map(PathBuf::from),
@@ -50,6 +63,9 @@ fn main() -> Result<()> {
     if sierra {
         let path = forge_ui::sample::install(&initial_core.paths().data_dir)?;
         initial_core.open_workspace(path)?;
+    } else if let Some(project) = options.project {
+        initial_core.open_workspace(project)?;
+        initial_core.set_environment(forge_common::EnvironmentView::Editor)?;
     } else if initial_core.active_workspace().is_none()
         && let Ok(current_directory) = std::env::current_dir()
         && let Err(error) = initial_core.open_workspace(current_directory)
@@ -115,12 +131,16 @@ fn main() -> Result<()> {
             move |window, cx| {
                 window.set_window_title("FORGE");
                 let view = cx.new(|cx| {
-                    ForgeShell::new(
+                    let mut shell = ForgeShell::new(
                         Arc::clone(&core_clone),
                         Arc::clone(&runtime_clone),
                         Arc::clone(&metrics_clone),
                         cx,
-                    )
+                    );
+                    if let Some(path) = options.file {
+                        shell.open_startup_file(&path);
+                    }
+                    shell
                 });
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);

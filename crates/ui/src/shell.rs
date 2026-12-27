@@ -317,6 +317,13 @@ pub struct ForgeShell {
 }
 
 impl ForgeShell {
+    /// Select a file in the newly opened project using the editor's ordinary
+    /// path checks and saved pane layout, before the first frame is rendered.
+    pub fn open_startup_file(&mut self, relative: &std::path::Path) {
+        self.workspace.select(relative, false);
+        self.workspace.reveal_current();
+    }
+
     pub fn new(
         core: Arc<Mutex<AppCore>>,
         runtime: Arc<AsyncRuntimeBridge>,

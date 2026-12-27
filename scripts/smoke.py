@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import tomllib
 from contextlib import closing
 from pathlib import Path
 
@@ -36,7 +37,14 @@ def open_window(binary, project, profile, *args):
         or re.search(r"panicked at|ERROR .*forge_|Could not register bundled", log)
     ):
         raise RuntimeError(f"Desktop startup failed ({result.returncode})\n{log[-4000:]}")
-    print("First frame and clean exit verified", *args, flush=True)
+    timing = re.search(r"startup_ms=([0-9.]+)", log)
+    rss = re.search(r"rss_kib=(?:Some\()?([0-9]+)", log)
+    print(
+        "First frame and clean exit verified", *args,
+        f"{float(timing[1]):.1f} ms" if timing else "",
+        f"{int(rss[1]) / 1024:.1f} MiB RSS" if rss else "",
+        flush=True,
+    )
 
 
 def verify_database(path):
@@ -46,6 +54,11 @@ def verify_database(path):
 
 
 def smoke(binary):
+    with (Path(__file__).resolve().parents[1] / "Cargo.toml").open("rb") as stream:
+        version = tomllib.load(stream)["workspace"]["package"]["version"]
+    reported = subprocess.check_output([binary, "--version"], timeout=15, text=True).strip()
+    if reported != f"FORGE {version}":
+        raise RuntimeError(f"Expected FORGE {version}, got {reported!r}")
     with tempfile.TemporaryDirectory(prefix="Forge checks ") as tmp:
         root = Path(tmp).resolve()
         profile, project = root / "profile", root / "test project"
@@ -53,6 +66,19 @@ def smoke(binary):
         (project / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
         open_window(binary, project, profile)
         verify_database(profile / "data" / "forge.db")
+        other = root / "Route planner"
+        other.mkdir()
+        selected = other / "trail notes.md"
+        selected.write_bytes(b"# Trails\n")
+        open_window(binary, project, profile, str(selected))
+        with closing(sqlite3.connect((profile / "data" / "forge.db").as_uri() + "?mode=ro", uri=True)) as db:
+            latest = db.execute(
+                "SELECT name FROM recent_workspaces ORDER BY last_opened DESC LIMIT 1"
+            ).fetchone()
+            if latest != (other.name,):
+                raise RuntimeError("Explicit file path did not override the previous project")
+        if selected.read_bytes() != b"# Trails\n":
+            raise RuntimeError("Opening the file changed its contents")
         open_window(binary, project, profile, "--sierra")
         example = profile / "data" / "example"
         verify_database(example / "forge.db")
