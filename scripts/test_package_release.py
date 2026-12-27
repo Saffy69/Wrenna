@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
+import re
 import tempfile
 import tomllib
 import unittest
@@ -47,6 +48,15 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(len(list(self.dest.iterdir())), 2 * len(TARGETS) + 1)
         for package in self.packages.values():
             self.assertEqual((self.dest / package.name).read_bytes(), package.read_bytes())
+
+    def test_public_download_links_match_the_packages(self):
+        prefix = f"https://github.com/Saffy69/forge/releases/download/{self.tag}/"
+        expected = [prefix + path.name for path in self.packages.values()] + [prefix + "SHA256SUMS"]
+        for guide in ("README.md", f"docs/releases/{self.version}.md"):
+            with self.subTest(guide=guide):
+                text = (ROOT / guide).read_text(encoding="utf-8")
+                urls = re.findall(r"\]\((https://github\.com/Saffy69/forge/releases/download/[^)]+)\)", text)
+                self.assertCountEqual(urls, expected)
 
     def test_reject_changed_source_or_tag(self):
         with self.assertRaisesRegex(ValueError, "Tag"):
