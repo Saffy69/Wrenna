@@ -82,7 +82,9 @@ jobs:
       - name: Check formatting
         run: python scripts/checked.py cargo fmt --all -- --check
       - name: Run the example tests
-        run: python scripts/checked.py cargo test --offline --manifest-path examples/Sierra/Cargo.toml
+        run: |
+          python scripts/checked.py cargo test --offline --manifest-path examples/Sierra/Cargo.toml
+          python scripts/checked.py cargo test --offline --locked --manifest-path examples/Compass/Cargo.toml
       - name: Build the desktop
         id: build
         run: python scripts/checked.py cargo build --release --locked -p forge-desktop
