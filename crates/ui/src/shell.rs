@@ -497,7 +497,12 @@ impl ForgeShell {
             }
             self.workspace.save(&self.core);
         }
-        let result = self.core.lock().execute_command(command_id);
+        let result = if command_id == "theme.toggle" {
+            let light = self.current_theme().appearance == crate::ThemeAppearance::Light;
+            self.core.lock().toggle_theme_from(light).map(|()| true)
+        } else {
+            self.core.lock().execute_command(command_id)
+        };
         if command_id == "workspace.open_current" && result.is_ok() {
             self.workspace = Workspace::from_core(&self.core);
             // The previous composer or editor may be parked or dropped.

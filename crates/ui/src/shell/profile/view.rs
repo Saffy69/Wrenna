@@ -152,13 +152,14 @@ impl Profile {
             )
         })
         .when(self.selected == Some(action), |d| {
-            d.shadow(vec![gpui::BoxShadow {
-                color: u.border_focus,
-                offset: Default::default(),
-                blur_radius: px(0.),
-                spread_radius: u.p(2.),
-                inset: false,
-            }])
+            d.bg(selected.unwrap_or_else(|| u.select()))
+                .shadow(vec![gpui::BoxShadow {
+                    color: u.border_focus,
+                    offset: Default::default(),
+                    blur_radius: px(0.),
+                    spread_radius: u.p(2.),
+                    inset: false,
+                }])
         })
     }
 
@@ -291,9 +292,9 @@ impl ForgeShell {
                             .py(u.p(5.))
                             .mt(u.p(2.))
                             .tooltip(u.hint(if self.ui.offline {
-                                "Set status to online"
+                                "Show Online in this window"
                             } else {
-                                "Set status to away"
+                                "Show Away in this window"
                             }))
                             .child(u.dot(8., self.status_color(u)))
                             .child(u.sub(if self.ui.offline { "Away" } else { "Online" }))

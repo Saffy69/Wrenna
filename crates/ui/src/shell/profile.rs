@@ -191,16 +191,7 @@ impl Profile {
             });
         let control = &controls[index];
         self.selected = Some(control.action);
-        let b = control.bounds.get();
-        if b.size.height > px(0.) {
-            let viewport = self.scroll.bounds();
-            let mut offset = self.scroll.offset();
-            let margin = px(6.);
-            let delta = (viewport.top() - b.top() + margin).max(px(0.))
-                + (viewport.bottom() - b.bottom() - margin).min(px(0.));
-            offset.y = (offset.y + delta).clamp(-self.scroll.max_offset().y, px(0.));
-            self.scroll.set_offset(offset);
-        }
+        pages::reveal_control(&self.scroll, control.bounds.get());
         self.selected
     }
 }

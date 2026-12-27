@@ -249,6 +249,13 @@ impl ForgeShell {
         if sheet == Some(LiveSessions) {
             return plain && self.session_key(key, window, cx);
         }
+        if sheet.is_none()
+            && self.ui.last_view == Some(View::Settings)
+            && plain
+            && self.settings_key(key, window, cx)
+        {
+            return true;
+        }
         if self.assistant_sheet_key(key, cx) || self.git_sheet_key(key, cx) {
             return true;
         }
@@ -376,6 +383,14 @@ impl ForgeShell {
             }
             return false;
         }
+        if matches!(
+            self.ui.last_view,
+            Some(View::Editor | View::Settings | View::MissionControl | View::ModelCockpit)
+        ) && let Some(back) = chrome::history_key(key, cx.platform_info().os)
+        {
+            self.header_jump(back, cx);
+            return true;
+        }
         if self.ui.browser.is_some() && self.browser_key(key, cx) {
             return true;
         }
@@ -404,14 +419,6 @@ impl ForgeShell {
             "0" if ctrl && !m.shift && adjust => self.adjust_font(0.),
             "escape" if self.ui.preview_expanded => self.ui.preview_expanded = false,
             "escape" if self.ui.browser.is_some() => self.ui.browser = None,
-            "left" | "right"
-                if m.alt
-                    && !m.shift
-                    && editing
-                    && (cx.platform_info().os != gpui::OperatingSystem::Mac || m.control) =>
-            {
-                self.workspace.navigate(key.key == "left")
-            }
             "n" if ctrl && !m.shift => self.open(Some(NewFile)),
             // Images and empty/unavailable tabs have no text control.
             "w" if ctrl && !m.shift && editing => self.close_tab(self.workspace.current_index()),

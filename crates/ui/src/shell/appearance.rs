@@ -8,6 +8,13 @@ impl Ui {
         if theme.highlight_theme.name == self.id && theme.colors.background == self.bg_canvas {
             return;
         }
+        // Keep the native material in sync with the panel alpha even when
+        // Glass is toggled after launch. Compositors may fall back to alpha.
+        window.set_background_appearance(if self.glass_mode {
+            gpui::WindowBackgroundAppearance::Blurred
+        } else {
+            gpui::WindowBackgroundAppearance::Transparent
+        });
         if theme.is_dark() == self.light() {
             Theme::change(
                 if self.light() {

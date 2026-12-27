@@ -1,6 +1,19 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+pub(super) fn history_key(key: &gpui::Keystroke, os: gpui::OperatingSystem) -> Option<bool> {
+    let m = key.modifiers;
+    // Option+Arrow moves by word on macOS.
+    if !m.alt || m.shift || m.platform || (os == gpui::OperatingSystem::Mac && !m.control) {
+        return None;
+    }
+    match key.key.as_str() {
+        "left" => Some(true),
+        "right" => Some(false),
+        _ => None,
+    }
+}
+
 pub(super) const NAV: [(&str, &str, View, &str); 5] = [
     (
         "home",
@@ -25,19 +38,31 @@ pub(super) const NAV: [(&str, &str, View, &str); 5] = [
 ];
 
 pub(super) fn drag_region() -> Div {
-    div()
-        .flex_1()
-        .h_full()
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                window.zoom_window()
-            } else {
-                window.start_window_move()
-            }
-        })
+    let region = div().flex_1().h_full();
+    if cfg!(target_os = "windows") {
+        return region.window_control_area(gpui::WindowControlArea::Drag);
+    }
+    region.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 {
+            window.zoom_window()
+        } else {
+            window.start_window_move()
+        }
+    })
 }
 
 impl ForgeShell {
+    pub(super) fn header_jump(&mut self, back: bool, cx: &mut Context<Self>) {
+        let editing = self.ui.last_view == Some(View::Editor) && self.ui.browser.is_none();
+        if !back || editing {
+            if !self.workspace.can_navigate(back) {
+                return;
+            }
+            self.workspace.navigate(back);
+        }
+        self.run_command("env.editor", cx);
+    }
+
     pub(super) fn traffic(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
         let mut dots = row().flex_none().gap(u.p(8.)).group("traffic");
         for (i, (color, icon, title)) in [
@@ -55,8 +80,14 @@ impl ForgeShell {
                     .rounded_full()
                     .bg(rgb(color))
                     .justify_center()
+                    .role(gpui::Role::Button)
                     .aria_label(title)
                     .cursor_pointer()
+                    // On Windows zoom_window only maximizes. A native Max
+                    // hit target also restores and supports Snap Layouts.
+                    .when(cfg!(target_os = "windows") && i == 2, |d| {
+                        d.window_control_area(gpui::WindowControlArea::Max)
+                    })
                     .child(
                         u.icon(icon, 10.)
                             .text_color(rgb(0x38250b))
@@ -70,6 +101,8 @@ impl ForgeShell {
                             }
                         }
                         1 => w.minimize_window(),
+                        _ if w.is_fullscreen() => w.toggle_fullscreen(),
+                        _ if cfg!(target_os = "windows") => (),
                         _ => w.zoom_window(),
                     })),
             )
@@ -161,22 +194,30 @@ impl ForgeShell {
                 .child(self.sidebar_toggle(u, cx));
         }
         if (sidebar && medium) || available > 1130. {
-            for (back, icon, title) in [
-                (true, "left", "Back  ·  Alt ←"),
-                (false, "right", "Forward  ·  Alt →"),
+            let modifier = if cx.platform_info().os == gpui::OperatingSystem::Mac {
+                "Ctrl ⌥"
+            } else {
+                "Alt"
+            };
+            for (back, icon, label, arrow) in [
+                (
+                    true,
+                    "left",
+                    if editor { "Back" } else { "Back to editor" },
+                    "←",
+                ),
+                (false, "right", "Forward", "→"),
             ] {
+                let title = format!("{label}  ·  {modifier} {arrow}");
                 let enabled = self.workspace.can_navigate(back) || (back && !editor);
                 leading = leading.child(
                     u.button(format!("jump-{icon}"), icon, cx, move |s, cx| {
-                        if !editor && back {
-                            s.run_command("env.editor", cx);
-                        } else if enabled {
-                            s.workspace.navigate(back);
-                            s.run_command("env.editor", cx);
+                        if enabled {
+                            s.header_jump(back, cx);
                         }
                     })
                     .size(u.p(30.))
-                    .aria_label(title)
+                    .aria_label(title.clone())
                     .tooltip(u.hint(title))
                     .when(!enabled, |d| d.opacity(0.42).cursor_default()),
                 );
@@ -800,5 +841,30 @@ impl ForgeShell {
                 .child(u.document(&tab.path, 15.))
                 .child(text(tab.language().into())),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Keystroke, OperatingSystem::*};
+
+    #[test]
+    fn history_keys_leave_native_word_navigation_and_selection_alone() {
+        for os in [Linux, Windows, Mac] {
+            let key = |key| history_key(&Keystroke::parse_with_os(key, os).unwrap(), os);
+            assert_eq!(key("left"), None);
+            assert_eq!(key("alt-shift-left"), None);
+            assert_eq!(key("alt-up"), None);
+            if os == Mac {
+                assert_eq!(key("alt-left"), None);
+                assert_eq!(key("alt-right"), None);
+                assert_eq!(key("ctrl-alt-left"), Some(true));
+                assert_eq!(key("ctrl-alt-right"), Some(false));
+            } else {
+                assert_eq!(key("alt-left"), Some(true));
+                assert_eq!(key("alt-right"), Some(false));
+            }
+        }
     }
 }

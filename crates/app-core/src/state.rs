@@ -317,12 +317,20 @@ impl AppCore {
     }
 
     pub fn toggle_theme(&mut self) -> ForgeResult<()> {
-        let next = if self.config.theme == "forge-daylight" {
-            "forge-obsidian"
+        self.toggle_theme_from(self.config.theme == "forge-daylight")
+    }
+
+    /// The window can resolve the appearance of custom themes, whose IDs
+    /// don't tell the core whether the current palette is light or dark.
+    pub fn toggle_theme_from(&mut self, light: bool) -> ForgeResult<()> {
+        let (next, message) = if light {
+            ("forge-obsidian", "Switched to Charcoal")
         } else {
-            "forge-daylight"
+            ("forge-daylight", "Switched to Ivory")
         };
-        self.set_theme(next)
+        self.set_theme(next)?;
+        self.push_notification(NotificationLevel::Info, message, None);
+        Ok(())
     }
 
     pub fn is_glass_mode(&self) -> bool {
@@ -445,19 +453,7 @@ impl AppCore {
             "env.model_cockpit" => self.set_environment(EnvironmentView::ModelCockpit)?,
             "env.extensions" => self.set_environment(EnvironmentView::Extensions)?,
             "env.settings" => self.set_environment(EnvironmentView::Settings)?,
-            "theme.toggle" => {
-                self.toggle_theme()?;
-                self.push_notification(
-                    NotificationLevel::Info,
-                    if self.config.theme == "forge-daylight" {
-                        "Switched to Ivory"
-                    } else {
-                        "Switched to Charcoal"
-                    }
-                    .to_owned(),
-                    None,
-                );
-            }
+            "theme.toggle" => self.toggle_theme()?,
             "theme.toggle_glass" => {
                 let enabled = self.toggle_glass_mode()?;
                 self.push_notification(
@@ -552,6 +548,23 @@ mod tests {
             .unwrap();
         assert_eq!(core.keymaps().resolve("F7"), None);
         assert_eq!(core.keymaps().resolve("Ctrl-2"), Some("env.editor"));
+    }
+
+    #[test]
+    fn theme_toggle_uses_the_resolved_appearance_of_custom_themes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ForgePaths::from_dirs(tmp.path().join("cfg"), tmp.path().join("data"));
+        let mut core = AppCore::initialize(paths.clone()).unwrap();
+        for (light, expected) in [(false, "forge-daylight"), (true, "forge-obsidian")] {
+            core.set_theme("custom").unwrap();
+            core.toggle_theme_from(light).unwrap();
+            assert_eq!(core.config().theme, expected);
+        }
+        drop(core);
+        let mut core = AppCore::initialize(paths).unwrap();
+        assert_eq!(core.config().theme, "forge-obsidian");
+        core.execute_command("theme.toggle").unwrap();
+        assert_eq!(core.config().theme, "forge-daylight");
     }
 
     #[test]

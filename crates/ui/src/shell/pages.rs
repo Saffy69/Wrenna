@@ -1,4 +1,58 @@
 use super::*;
+use std::{cell::Cell, rc::Rc};
+
+// GPUI keeps the focus and activation semantics of a button, but a plain
+// Div doesn't report its bounds to the surrounding scroll view.
+#[derive(Default, Clone, PartialEq, gpui::Action)]
+#[action(no_json, no_register)]
+struct SettingBounds(Cell<Option<gpui::Bounds<Pixels>>>);
+
+trait SettingControl {
+    fn setting(self, u: &Ui) -> Self;
+}
+
+impl SettingControl for gpui::Stateful<Div> {
+    fn setting(self, u: &Ui) -> Self {
+        let bounds = Rc::new(Cell::default());
+        self.tab_index(0)
+            .role(gpui::Role::Button)
+            .focus_visible(|d| {
+                d.bg(u.select()).shadow(vec![gpui::BoxShadow {
+                    color: u.border_focus,
+                    offset: Default::default(),
+                    blur_radius: px(0.),
+                    spread_radius: u.p(2.),
+                    inset: false,
+                }])
+            })
+            .relative()
+            .on_action({
+                let bounds = bounds.clone();
+                move |request: &SettingBounds, _, _| request.0.set(Some(bounds.get()))
+            })
+            .child(
+                gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+    }
+}
+
+fn reveal_delta(viewport: gpui::Bounds<Pixels>, control: gpui::Bounds<Pixels>) -> Pixels {
+    if control.size.height <= px(0.) {
+        return px(0.);
+    }
+    let margin = px(6.);
+    (viewport.top() - control.top() + margin).max(px(0.))
+        + (viewport.bottom() - control.bottom() - margin).min(px(0.))
+}
+
+pub(super) fn reveal_control(scroll: &gpui::ScrollHandle, control: gpui::Bounds<Pixels>) {
+    let delta = reveal_delta(scroll.bounds(), control);
+    let mut offset = scroll.offset();
+    offset.y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    scroll.set_offset(offset);
+}
 
 impl Ui {
     fn page(&self, icon: &str, title: &str, description: &str) -> Div {
@@ -68,6 +122,7 @@ impl Ui {
         action: impl Fn(&mut ForgeShell, &mut Context<ForgeShell>) + 'static,
     ) -> gpui::Stateful<Div> {
         self.hit(name, cx, action)
+            .setting(self)
             .flex_none()
             .px(self.p(13.))
             .py(self.p(12.))
@@ -147,6 +202,48 @@ fn is_current_layout(layout: &LayoutState, preset: LayoutPreset) -> bool {
 }
 
 impl ForgeShell {
+    pub(super) fn settings_key(
+        &self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let k = key.key.as_str();
+        if key.modifiers.shift && k != "tab" {
+            return false;
+        }
+        let scroll = &self.ui.preferences_scroll;
+        match k {
+            "tab" | "up" | "down" | "home" | "end" => {
+                if matches!(k, "home" | "end") {
+                    self.focus_handle.focus(window, cx);
+                }
+                if key.modifiers.shift || matches!(k, "up" | "end") {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                if let Some(focus) = window.focused(cx) {
+                    let request = SettingBounds::default();
+                    focus.dispatch_action(&request, window, cx);
+                    if let Some(bounds) = request.0.get() {
+                        reveal_control(scroll, bounds);
+                    }
+                }
+            }
+            "pageup" | "pagedown" => {
+                self.focus_handle.focus(window, cx);
+                let mut offset = scroll.offset();
+                let page = scroll.bounds().size.height * 0.88;
+                offset.y = (offset.y + if k == "pageup" { page } else { -page })
+                    .clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn store_preferences(&mut self, size: f32, wrap: bool, reduce_motion: bool) {
         let result = self
             .core
@@ -178,12 +275,15 @@ impl ForgeShell {
     }
 
     pub(super) fn adjust_font(&mut self, step: f32) {
+        let current = self.font_size();
         let size = if step == 0. {
             forge_storage::TypographyConfig::default().editor_font_size_px
         } else {
-            self.font_size() + step
+            (current + step).clamp(11., 25.)
         };
-        self.store_preferences(size, self.ui.wrap, self.ui.no_motion);
+        if size != current {
+            self.store_preferences(size, self.ui.wrap, self.ui.no_motion);
+        }
     }
     pub(super) fn toggle_wrap(&mut self) {
         self.store_preferences(self.font_size(), !self.ui.wrap, self.ui.no_motion);
@@ -298,6 +398,7 @@ impl ForgeShell {
                             }
                         },
                     )
+                    .setting(u)
                     .flex_col()
                     .flex_1()
                     .min_w_0()
@@ -365,6 +466,7 @@ impl ForgeShell {
                     cx,
                     move |s, cx| s.run_command(cmd, cx),
                 )
+                .setting(u)
                 .flex_1()
                 .min_w_0()
                 .flex_col()
@@ -412,6 +514,7 @@ impl ForgeShell {
                     next.preset = preset;
                     s.save_keyboard(next);
                 })
+                .setting(u)
                 .aria_label(name)
                 .aria_selected(active)
                 .h(u.p(28.))
@@ -464,6 +567,7 @@ impl ForgeShell {
             .child(u.line())
             .child(
                 u.hit("custom-shortcuts", cx, |s, _| s.customize_shortcuts(true))
+                    .setting(u)
                     .flex_none()
                     .px(u.p(13.))
                     .py(u.p(12.))
@@ -498,7 +602,11 @@ impl ForgeShell {
             .child(u.line())
             .child(u.switch(
                 "Animations",
-                "Animate dialogs, switches and activity graphs",
+                if cx.reduce_motion() {
+                    "Paused by your system’s Reduce Motion setting"
+                } else {
+                    "Animate dialogs, switches and activity graphs"
+                },
                 "pulse",
                 !self.ui.no_motion,
                 cx,
@@ -523,6 +631,7 @@ impl ForgeShell {
             if step > 0. {
                 font = font.child(
                     u.hit("reset-font", cx, |s, _| s.adjust_font(0.))
+                        .setting(u)
                         .w(u.p(68.))
                         .h(u.p(32.))
                         .justify_center()
@@ -533,12 +642,13 @@ impl ForgeShell {
             }
             font = font.child(
                 u.button(id, icon, cx, move |s, _| s.adjust_font(step))
+                    .setting(u)
                     .aria_label(name)
                     .tooltip(u.hint(name))
                     .bg(u.hover())
                     .when(
                         (self.font_size() + step).clamp(11., 25.) == self.font_size(),
-                        |d| d.opacity(0.4),
+                        |d| d.opacity(0.4).cursor_default().tab_stop(false),
                     ),
             );
         }
@@ -561,6 +671,8 @@ impl ForgeShell {
             .child(
                 row().child(u.group("Appearance")).child(space()).child(
                     u.hit("shortcuts", cx, |s, _| s.open(Some(Sheet::Shortcuts)))
+                        .setting(u)
+                        .aria_label("Keyboard shortcuts")
                         .mt(u.p(10.))
                         .h(u.p(31.))
                         .gap(u.p(7.))
@@ -769,6 +881,18 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_reveals_clipped_controls_and_leaves_fixed_controls_alone() {
+        let bounds = |y, height| {
+            gpui::Bounds::new(gpui::point(px(0.), px(y)), gpui::size(px(300.), px(height)))
+        };
+        let viewport = bounds(50., 200.);
+        assert_eq!(reveal_delta(viewport, bounds(100., 40.)), px(0.));
+        assert_eq!(reveal_delta(viewport, bounds(36., 40.)), px(20.));
+        assert_eq!(reveal_delta(viewport, bounds(232., 40.)), px(-28.));
+        assert_eq!(reveal_delta(viewport, Default::default()), px(0.));
+    }
 
     #[test]
     fn layout_selection_matches_the_visible_docks() {
