@@ -364,8 +364,9 @@ mod tests {
         for listing in forge_extensions::bundled_catalog() {
             let source = Action::Source.url(Some(listing));
             assert!(
-                source
-                    .starts_with("https://github.com/Saffy69/forge/blob/main/extensions/packages/")
+                source.starts_with(
+                    "https://github.com/Saffy69/Wrenna/blob/main/extensions/packages/"
+                )
             );
             assert!(source.ends_with(&format!(
                 "/{}/{}.json",
@@ -373,11 +374,11 @@ mod tests {
             )));
             assert_eq!(
                 Action::Contribute.url(Some(listing)),
-                "https://github.com/Saffy69/forge/blob/main/extensions/README.md"
+                "https://github.com/Saffy69/Wrenna/blob/main/extensions/README.md"
             );
             assert_eq!(
                 Action::Suggest.url(Some(listing)),
-                "https://github.com/Saffy69/forge/issues/new?template=extension.yml"
+                "https://github.com/Saffy69/Wrenna/issues/new?template=extension.yml"
             );
         }
     }

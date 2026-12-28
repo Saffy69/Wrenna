@@ -4,6 +4,9 @@
 
 pub use semver::Version;
 
+/// The official GitHub repository for catalog downloads, links and install prompts.
+pub const CATALOG_REPOSITORY: &str = "Saffy69/Wrenna";
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]

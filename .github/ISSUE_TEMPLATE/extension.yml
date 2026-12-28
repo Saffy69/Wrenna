@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Wrenna extensions are community-reviewed JSON packs. You can also [submit a pack by pull request](https://github.com/Saffy69/forge/blob/main/extensions/README.md).
+        Wrenna extensions are community-reviewed JSON packs. You can also [submit a pack by pull request](https://github.com/Saffy69/Wrenna/blob/main/extensions/README.md).
         Use a public example. Keep private code, invite links, credentials and logs with local paths out of this issue.
   - type: dropdown
     id: kind

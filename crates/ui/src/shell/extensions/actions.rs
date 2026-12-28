@@ -1,7 +1,7 @@
 //! Only verified local pins contribute actions. No package-provided command,
 //! path or URL is executed. All body text goes to a draft or an unsaved tab.
 use super::*;
-use forge_extensions::{Contributions, Listing};
+use forge_extensions::{CATALOG_REPOSITORY, Contributions, Listing};
 use gpui::ScrollAnchor;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,20 +112,20 @@ impl Action {
     }
 
     pub fn url(self, listing: Option<&Listing>) -> String {
-        const ROOT: &str = "https://github.com/Saffy69/forge";
+        let root = format!("https://github.com/{CATALOG_REPOSITORY}");
         match self {
             Self::Source => {
                 if let Some(l) = listing {
                     format!(
-                        "{ROOT}/blob/main/extensions/packages/{}/{}.json",
+                        "{root}/blob/main/extensions/packages/{}/{}.json",
                         l.metadata.id, l.metadata.version
                     )
                 } else {
-                    format!("{ROOT}/tree/main/extensions")
+                    format!("{root}/tree/main/extensions")
                 }
             }
-            Self::Contribute => format!("{ROOT}/blob/main/extensions/README.md"),
-            Self::Suggest => format!("{ROOT}/issues/new?template=extension.yml"),
+            Self::Contribute => format!("{root}/blob/main/extensions/README.md"),
+            Self::Suggest => format!("{root}/issues/new?template=extension.yml"),
             _ => unreachable!(),
         }
     }

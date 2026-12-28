@@ -10,7 +10,7 @@ Installation applies across projects in your local Forge profile. Disable a pack
 
 ## How downloads work
 
-Browsing starts with a bundled snapshot or the last valid catalog saved on this device. An explicit refresh downloads [the production index](https://raw.githubusercontent.com/Saffy69/forge/main/extensions/index.json). An install or update retrieves one versioned JSON file from the same GitHub repository. No sign-in is needed. GitHub receives a normal HTTPS request, including the requested path, IP address and Wrenna version. The extension client sends no project content, account credentials or analytics.
+Browsing starts with a bundled snapshot or the last valid catalog saved on this device. An explicit refresh downloads [the production index](https://raw.githubusercontent.com/Saffy69/Wrenna/main/extensions/index.json). An install or update retrieves one versioned JSON file from the same GitHub repository. No sign-in is needed. GitHub receives a normal HTTPS request, including the requested path, IP address and Wrenna version. The extension client sends no project content, account credentials or analytics.
 
 Wrenna checks the package length, SHA-256, schema, identity, version, compatibility, metadata and list of contributions before saving. The digest protects against a mismatched download. Trust in the catalog itself comes from the repository and HTTPS. Read a pack’s text before using it. Treat suggested code and prompts as material for review.
 
@@ -18,7 +18,7 @@ Refreshing leaves installed versions pinned. Updates require an explicit choice 
 
 ## Contribute a pack
 
-[Suggest an extension](https://github.com/Saffy69/forge/issues/new?template=extension.yml) with a concrete use case and an example. To contribute directly, fork the repository, make a branch and submit a [pull request](https://github.com/Saffy69/forge/compare). Use content you have the right to distribute. Keep examples small, accurate and free of secrets or private paths.
+[Suggest an extension](https://github.com/Saffy69/Wrenna/issues/new?template=extension.yml) with a concrete use case and an example. To contribute directly, fork the repository, make a branch and submit a [pull request](https://github.com/Saffy69/Wrenna/compare). Use content you have the right to distribute. Keep examples small, accurate and free of secrets or private paths.
 
 1. Create `extensions/packages/publisher.name/1.0.0.json`. Start from the example below or copy one of the existing packs into a **new** directory. Save as UTF-8 with LF line endings.
 2. Choose a stable, unique ID. Keep both the ID and the version identical in the file and its path. Include all three arrays, with an empty array for any contribution type you omit.

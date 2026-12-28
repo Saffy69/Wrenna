@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Saffy69/forge/releases/tag/v1.0.0"><img alt="Stable release 1.0.0" src="https://img.shields.io/badge/stable-v1.0.0-f97316?style=flat-square"></a>
-  <a href="https://github.com/Saffy69/forge/actions/workflows/desktop.yml"><img alt="Desktop validation" src="https://github.com/Saffy69/forge/actions/workflows/desktop.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Saffy69/Wrenna/releases/tag/v1.0.0"><img alt="Stable release 1.0.0" src="https://img.shields.io/badge/stable-v1.0.0-f97316?style=flat-square"></a>
+  <a href="https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml"><img alt="Desktop validation" src="https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml/badge.svg?branch=main"></a>
   <a href="docs/INSTALL.md"><img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x64%20%2B%20ARM64-1769aa?style=flat-square"></a>
   <a href="rust-toolchain.toml"><img alt="Rust 1.100.1" src="https://img.shields.io/badge/Rust-1.100.1-444444?style=flat-square&amp;logo=rust"></a>
   <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-227650?style=flat-square"></a>
@@ -45,11 +45,11 @@ Choose your operating system and processor. The app, example projects and offlin
 
 | Wrenna 1.0.0 | Intel or AMD x86-64 | ARM64 |
 | --- | --- | --- |
-| **macOS** | [Intel · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-macos-x86_64.zip) | [Apple silicon · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-macos-arm64.zip) |
-| **Windows** | [x64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-windows-x86_64.zip) | [ARM64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-windows-arm64.zip) |
-| **Linux** | [x86-64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-linux-x86_64.tar.gz) | [ARM64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-linux-arm64.tar.gz) |
+| **macOS** | [Intel · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-macos-x86_64.zip) | [Apple silicon · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-macos-arm64.zip) |
+| **Windows** | [x64 · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-windows-x86_64.zip) | [ARM64 · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-windows-arm64.zip) |
+| **Linux** | [x86-64 · tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-linux-x86_64.tar.gz) | [ARM64 · tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-linux-arm64.tar.gz) |
 
-[Installation and verification](docs/INSTALL.md) · [SHA-256 checksums](https://github.com/Saffy69/forge/releases/download/v1.0.0/SHA256SUMS) · [Release notes](https://github.com/Saffy69/forge/releases/tag/v1.0.0)
+[Installation and verification](docs/INSTALL.md) · [SHA-256 checksums](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/SHA256SUMS) · [Release notes](https://github.com/Saffy69/Wrenna/releases/tag/v1.0.0)
 
 Extract the archive and open **Wrenna.app**, **wrenna.exe** or **wrenna**. Linux needs a glibc desktop, X11 or Wayland and Vulkan. The macOS app has an ad hoc signature without Developer ID signing or notarization. The Windows executable is unsigned. Your OS may warn or block launch.
 
@@ -109,20 +109,20 @@ The Forge extension catalog lives [right here on GitHub](extensions). Eight pack
 
 Wrenna downloads a versioned JSON file from this repository and checks its size, SHA-256, format and compatibility. Installed packs work offline. Updates require confirmation. Packs contribute text only, so they cannot run background services or launch scripts. VS Code extensions use a different runtime.
 
-[Suggest a pack or a change](https://github.com/Saffy69/forge/issues/new?template=extension.yml) · [Publish through a pull request](extensions/README.md#contribute-a-pack) · [Browse the catalog](extensions/index.json)
+[Suggest a pack or a change](https://github.com/Saffy69/Wrenna/issues/new?template=extension.yml) · [Publish through a pull request](extensions/README.md#contribute-a-pack) · [Browse the catalog](extensions/index.json)
 
 ## Build and contribute
 
 Wrenna is the desktop editor. Forge is the Rust system behind it, including project storage, extensions and Live Sessions. The interface uses GPUI. Install [rustup](https://rustup.rs/) and the [native dependencies for your platform](CONTRIBUTING.md#build-the-editor), then run the desktop app.
 
 ```sh
-git clone https://github.com/Saffy69/forge.git
-cd forge
+git clone https://github.com/Saffy69/Wrenna.git
+cd Wrenna
 cargo run --locked -p forge-desktop -- --sierra
 ```
 
 Replace `--sierra` with `.` to open the checkout itself. The repository pins the Rust toolchain and Cargo dependencies.
 
-[Contribution guide](CONTRIBUTING.md) · [Report a bug](https://github.com/Saffy69/forge/issues/new?template=bug.yml) · [GitHub profile setup](docs/WORKBENCH.md#profile-and-github) · [Desktop builds](https://github.com/Saffy69/forge/actions/workflows/desktop.yml)
+[Contribution guide](CONTRIBUTING.md) · [Report a bug](https://github.com/Saffy69/Wrenna/issues/new?template=bug.yml) · [GitHub profile setup](docs/WORKBENCH.md#profile-and-github) · [Desktop builds](https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml)
 
 Licensed under [Apache 2.0](LICENSE). Desktop archives include third-party licenses and notices.

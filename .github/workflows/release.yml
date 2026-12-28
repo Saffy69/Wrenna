@@ -14,7 +14,8 @@ concurrency:
 jobs:
   publish:
     name: Publish verified main packages
-    if: github.repository == 'Saffy69/forge' && github.ref == 'refs/tags/v1.0.0' && !github.event.deleted
+    # The repository ID stays with Saffy69/Wrenna across renames and excludes forks.
+    if: github.repository_id == '1504500637' && github.ref == 'refs/tags/v1.0.0' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

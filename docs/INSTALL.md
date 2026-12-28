@@ -1,6 +1,6 @@
 # Install Wrenna 1.0
 
-Choose a package from the [1.0.0 release](https://github.com/Saffy69/forge/releases/tag/v1.0.0). The two **Source code** archives are for building from source. For the desktop app, choose a file starting with `wrenna-1.0.0-`.
+Choose a package from the [1.0.0 release](https://github.com/Saffy69/Wrenna/releases/tag/v1.0.0). The two **Source code** archives are for building from source. For the desktop app, choose a file starting with `wrenna-1.0.0-`.
 
 | Platform | Find your architecture | Choose |
 | --- | --- | --- |
@@ -33,11 +33,11 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum
 'OK'
 ```
 
-Expect **OK**. If the check fails, stop and download both files again from the official release. The [release manifest](https://github.com/Saffy69/forge/releases/download/v1.0.0/SHA256SUMS) also lists all six archive hashes. A matching hash checks the download against the published bytes. It does not certify the publisher.
+Expect **OK**. If the check fails, stop and download both files again from the official release. The [release manifest](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/SHA256SUMS) also lists all six archive hashes. A matching hash checks the download against the published bytes. It does not certify the publisher.
 
 ## Open the app
 
-**Linux** — Extract the archive and run `./wrenna` from inside the extracted directory. Use a 64-bit glibc desktop, X11 or Wayland, and a working Vulkan driver. The x86-64 package builds on Ubuntu 22.04 and ARM64 on Ubuntu 24.04. See `BUILD.txt` for the glibc symbol version and direct library dependencies. If the loader reports an incompatible glibc, [build from source](https://github.com/Saffy69/forge/blob/v1.0.0/CONTRIBUTING.md#build-the-editor) on your distribution.
+**Linux** — Extract the archive and run `./wrenna` from inside the extracted directory. Use a 64-bit glibc desktop, X11 or Wayland, and a working Vulkan driver. The x86-64 package builds on Ubuntu 22.04 and ARM64 on Ubuntu 24.04. See `BUILD.txt` for the glibc symbol version and direct library dependencies. If the loader reports an incompatible glibc, [build from source](https://github.com/Saffy69/Wrenna/blob/v1.0.0/CONTRIBUTING.md#build-the-editor) on your distribution.
 
 **macOS** — Expand the ZIP and open `Wrenna.app`. You can move it to Applications. This release uses ad hoc signing and has no Apple Developer ID signature or notarization. Gatekeeper may block it. Follow [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) and your organization’s device policy. Building from source is another option.
 

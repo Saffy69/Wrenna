@@ -127,13 +127,13 @@ The Assistant never runs shell commands or tools from a response. Review generat
 
 Press **Ctrl 6**. Browse the bundled catalog offline. **Ctrl R** refreshes listings from GitHub. **Ctrl F** searches by name, ID, action or prefix and **Alt F** filters results. **Enter** opens a pack. Use **Ctrl Tab** to change sections, **Tab** to move between actions and **Enter** to choose one. **Alt M** opens the catalog menu.
 
-Choose **Install** and review the confirmation. Wrenna downloads that version from [Saffy69/forge](https://github.com/Saffy69/forge/tree/main/extensions), verifies its size, SHA-256, format and compatibility, then stores it in the current profile. Installed packs work offline across projects. Updates need confirmation. Disable a pack to hide its contributions, repair a damaged copy or uninstall it. Inserted text stays in your files.
+Choose **Install** and review the confirmation. Wrenna downloads that version from [Saffy69/Wrenna](https://github.com/Saffy69/Wrenna/tree/main/extensions), verifies its size, SHA-256, format and compatibility, then stores it in the current profile. Installed packs work offline across projects. Updates need confirmation. Disable a pack to hide its contributions, repair a damaged copy or uninstall it. Inserted text stays in your files.
 
 - **Snippet** — Install **Rust Field Kit**, open a Rust file, type `rsfreq` and press **Ctrl Space**. Accept the suggestion and inspect the inserted function.
 - **Template** — Choose **Open** to create an unsaved tab. Use **Save As** to name the new file.
 - **Prompt** — Choose **Draft** to add text in Assistant. Check the draft and context before sending.
 
-Forge 1.0 packs contain text contributions. They cannot install executable hooks, launch background services or send requests. VS Code marketplace packages require a different runtime. To propose a new pack, see the [contributor guide](https://github.com/Saffy69/forge/blob/main/extensions/README.md).
+Forge 1.0 packs contain text contributions. They cannot install executable hooks, launch background services or send requests. VS Code marketplace packages require a different runtime. To propose a new pack, see the [contributor guide](https://github.com/Saffy69/Wrenna/blob/main/extensions/README.md).
 
 ## Collaboration
 

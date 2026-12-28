@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 import io
+import os
 from pathlib import Path
 import re
 import shutil
@@ -75,12 +76,16 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual((self.dest / package.name).read_bytes(), package.read_bytes())
 
     def test_public_download_links_match_the_packages(self):
-        prefix = f"https://github.com/Saffy69/forge/releases/download/{self.tag}/"
+        repository = "Saffy69/Wrenna"
+        # Detect a rename on the upstream workflow without failing builds on forks.
+        if os.environ.get("GITHUB_REPOSITORY_ID") == "1504500637":
+            self.assertEqual(os.environ["GITHUB_REPOSITORY"], repository)
+        prefix = f"https://github.com/{repository}/releases/download/{self.tag}/"
         expected = [prefix + path.name for path in self.packages.values()] + [prefix + "SHA256SUMS"]
         for guide in ("README.md", f"docs/releases/{self.version}.md"):
             with self.subTest(guide=guide):
                 text = (ROOT / guide).read_text(encoding="utf-8")
-                urls = re.findall(r"\]\((https://github\.com/Saffy69/forge/releases/download/[^)]+)\)", text)
+                urls = re.findall(r"\]\((https://github\.com/[^/]+/[^/]+/releases/download/[^)]+)\)", text)
                 self.assertCountEqual(urls, expected)
 
     def test_reject_changed_source_or_tag(self):

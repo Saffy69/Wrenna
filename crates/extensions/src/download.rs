@@ -1,6 +1,6 @@
 //! The only network boundary. No URL, repository or branch is read from JSON,
 //! profile preferences, environment variables or an authenticated client.
-use crate::{Error, Listing, Result, manifest::MAX_CATALOG};
+use crate::{CATALOG_REPOSITORY, Error, Listing, Result, manifest::MAX_CATALOG};
 use reqwest::{Client, Response, StatusCode};
 use std::time::Duration;
 use tokio::sync::OnceCell;
@@ -37,7 +37,8 @@ impl Source {
             #[cfg(any(test, feature = "validation-catalog"))]
             Self::Validation => "codex/stable-validation",
         };
-        let root = format!("https://raw.githubusercontent.com/Saffy69/forge/{branch}/extensions");
+        let root =
+            format!("https://raw.githubusercontent.com/{CATALOG_REPOSITORY}/{branch}/extensions");
         match asset {
             Asset::Catalog => format!("{root}/index.json"),
             Asset::Package(listing) => format!(
@@ -197,11 +198,11 @@ mod tests {
         assert_eq!(Source::active().database(), selected.database());
         assert_eq!(
             live.url(Asset::Catalog),
-            "https://raw.githubusercontent.com/Saffy69/forge/main/extensions/index.json"
+            "https://raw.githubusercontent.com/Saffy69/Wrenna/main/extensions/index.json"
         );
         assert_eq!(
             test.url(Asset::Catalog),
-            "https://raw.githubusercontent.com/Saffy69/forge/codex/stable-validation/extensions/index.json"
+            "https://raw.githubusercontent.com/Saffy69/Wrenna/codex/stable-validation/extensions/index.json"
         );
         let request = client()
             .unwrap()
@@ -211,7 +212,7 @@ mod tests {
         assert_eq!(
             request.url().as_str(),
             format!(
-                "https://raw.githubusercontent.com/Saffy69/forge/main/extensions/packages/{}/{}.json",
+                "https://raw.githubusercontent.com/Saffy69/Wrenna/main/extensions/packages/{}/{}.json",
                 package.metadata.id, package.metadata.version
             )
         );

@@ -154,8 +154,10 @@ impl ForgeShell {
                 return col().id("unavailable-extension");
             };
             format!(
-                "Download v{} ({} bytes) from Saffy69/forge on GitHub for all projects in this profile? The package contains plain text. Nothing runs automatically.",
-                l.metadata.version, l.bytes
+                "Download v{} ({} bytes) from {} on GitHub for all projects in this profile? The package contains plain text. Nothing runs automatically.",
+                l.metadata.version,
+                l.bytes,
+                forge_extensions::CATALOG_REPOSITORY
             )
         };
         let mut buttons = row().gap(u.p(10.)).justify_end();

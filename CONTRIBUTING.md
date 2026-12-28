@@ -4,9 +4,9 @@ You can contribute a small example, improve a keyboard workflow, fix a bug or pu
 
 | What you want to do | Where to start |
 | --- | --- |
-| Suggest a snippet, template or prompt | [Extension request](https://github.com/Saffy69/forge/issues/new?template=extension.yml) |
+| Suggest a snippet, template or prompt | [Extension request](https://github.com/Saffy69/Wrenna/issues/new?template=extension.yml) |
 | Publish a new pack or an update | [Author guide and JSON example](extensions/README.md) |
-| Report a desktop bug | [Bug report](https://github.com/Saffy69/forge/issues/new?template=bug.yml) |
+| Report a desktop bug | [Bug report](https://github.com/Saffy69/Wrenna/issues/new?template=bug.yml) |
 | Improve a guide | [Workbench](docs/WORKBENCH.md) · [Live Sessions](docs/LIVE_SESSIONS.md) · [Installation](docs/INSTALL.md) |
 
 Keep examples public and small. A Sierra reproduction is especially useful. Remove private paths, names, prompts, access tokens, invite links and session data from screenshots and logs.
@@ -36,8 +36,8 @@ sudo apt-get install -y \
 Clone your fork or the project and run the sample.
 
 ```sh
-git clone https://github.com/Saffy69/forge.git
-cd forge
+git clone https://github.com/Saffy69/Wrenna.git
+cd Wrenna
 cargo run --locked -p forge-desktop -- --sierra
 ```
 
