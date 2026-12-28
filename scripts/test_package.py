@@ -166,6 +166,26 @@ class PackageTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertGreater((package.ROOT / name).stat().st_size, 0)
 
+    def test_extension_artwork_is_embedded_once_and_distinct(self):
+        # Additional community packs can use the neutral fallback. These eight
+        # launch packs have their own artwork compiled into the desktop.
+        names = {
+            "fallback", "forge.css-layout", "forge.go-services", "forge.javascript-collections",
+            "forge.markdown-team", "forge.python-data", "forge.review-lab", "forge.rust-tools",
+            "forge.typescript-models",
+        }
+        art = package.ROOT / "assets/extension-art"
+        bundled = [path for path in package.embedded_files() if path.parent == art]
+        self.assertCountEqual(bundled, list(art.glob("*.png")))
+        self.assertTrue({art / (name + ".png") for name in names}.issubset(bundled))
+        self.assertEqual(len({sha256(path) for path in bundled}), len(bundled))
+        for path in bundled:
+            with self.subTest(icon=path.name):
+                signature, width, height = struct.unpack(">16sII", path.read_bytes()[:24])
+                self.assertEqual(signature, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                self.assertEqual(width, height)
+                self.assertGreaterEqual(width, 176)  # 88-point detail icon on a 2x screen
+
     def test_smoke_runs_from_verified_archive(self):
         for target, platform in package.TARGETS.items():
             with self.subTest(platform=platform):

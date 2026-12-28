@@ -89,6 +89,21 @@ class NoticeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Mismatched upstream notice taffy"):
             licenses.load_notices(folder)
 
+    def test_asset_notices_are_complete_and_byte_identical(self):
+        root = Path(__file__).resolve().parents[1]
+        licenses.copy_asset_licenses(root, self.cache)
+        self.assertEqual(licenses.ASSET_LICENSES["Extension-art.txt"], "assets/extension-art/NOTICES.txt")
+        for name, source in licenses.ASSET_LICENSES.items():
+            with self.subTest(notice=name):
+                self.assertEqual((root / source).read_bytes(), (self.cache / name).read_bytes())
+        fixture = self.cache / "source"
+        for source in licenses.ASSET_LICENSES.values():
+            (fixture / source).parent.mkdir(exist_ok=True, parents=True)
+            (fixture / source).write_bytes(b"test")
+        (fixture / "assets/extension-art/NOTICES.txt").write_bytes(b"  \n")
+        with self.assertRaisesRegex(ValueError, "Empty asset notice"):
+            licenses.copy_asset_licenses(fixture, self.cache)
+
 
 if __name__ == "__main__":
     unittest.main()

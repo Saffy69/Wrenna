@@ -10,6 +10,7 @@ fn main() -> io::Result<()> {
         "icons",
         "symbols",
         "appearance",
+        "extension-art",
         "../examples/Sierra/assets",
     ] {
         let source = dir.join(folder);

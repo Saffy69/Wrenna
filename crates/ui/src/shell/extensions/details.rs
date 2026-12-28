@@ -1,7 +1,7 @@
 //! Marketplace details display only catalog metadata and enabled local bodies.
 use super::*;
 use forge_extensions::Listing;
-use view::{badge, chip};
+use view::{artwork, chip, identity, material, segments};
 
 pub(super) fn paragraph(u: &Ui, text: impl Into<SharedString>) -> Div {
     div()
@@ -17,6 +17,33 @@ pub(super) fn paragraph(u: &Ui, text: impl Into<SharedString>) -> Div {
 fn heading(u: &Ui, text: impl Into<SharedString>) -> Div {
     u.label(text, 18., u.text_primary)
         .font_weight(FontWeight::SEMIBOLD)
+}
+
+const INSPECTOR_WIDTH: f32 = 264.;
+const DETAIL_COLUMN_GAP: f32 = 26.;
+
+fn detail_group(u: &Ui, label: &'static str, content: Div) -> Div {
+    col()
+        .gap(u.p(9.))
+        .child(u.title(label).ml(u.p(2.)))
+        .child(content)
+}
+
+fn detail_group_surface(u: &Ui) -> Div {
+    col()
+        .rounded(u.p(12.))
+        .border_1()
+        .border_color(u.hairline())
+        .bg(u.bg_surface)
+}
+
+fn detail_row_divider(u: &Ui, leading: f32) -> Div {
+    div()
+        .flex_none()
+        .h(px(1.))
+        .ml(u.p(leading))
+        .mr(u.p(14.))
+        .bg(u.hairline())
 }
 
 impl ForgeShell {
@@ -146,16 +173,15 @@ impl ForgeShell {
                 .tooltip(u.hint(tip))
                 .aria_label(format!("{label} {}", ext.catalog.item().name));
             if ext.catalog.item().primary(change) {
-                let fill = u.color(0x146acc, 0x0866cc);
+                let fill = u.color(0x1169d3, 0x0865d1);
                 actions = actions.child(
                     button
                         .flex_none()
                         .justify_center()
-                        .rounded(u.p(8.))
+                        .rounded_full()
                         .bg(fill)
-                        .hover(move |d| d.bg(fill.blend(gpui::black().opacity(0.10))))
-                        .h(u.p(32. * u.type_scale))
-                        .px(u.p(17.))
+                        .h(u.p(34. * u.type_scale))
+                        .px(u.p(19.))
                         .gap(u.p(7.))
                         .when(change.downloads(), |d| {
                             d.child(u.mark("downloads", 15., gpui::white()))
@@ -176,15 +202,17 @@ impl ForgeShell {
         let ext = &self.ui.extensions;
         let model = &ext.catalog;
         let item = model.item();
-        let compact = width < 685. * u.type_scale;
+        let compact = width < 687. * u.type_scale;
+        let (_, dark, light) = identity(&item.id);
+        let tint = u.color(dark, light);
         let inline = !compact
             && item.name.chars().count() <= 23
             && item.changes.len() <= 2
-            && (!item.installed || width >= 795. * u.type_scale);
+            && (!item.installed || width >= 830. * u.type_scale);
         let mut copy = col().flex_1().gap(u.p(5.)).child(
             paragraph(u, item.name.clone())
-                .text_size(u.p(if compact { 21. } else { 25. } * u.type_scale))
-                .line_height(u.p(if compact { 28. } else { 33. } * u.type_scale))
+                .text_size(u.p(if compact { 22. } else { 28. } * u.type_scale))
+                .line_height(u.p(if compact { 29. } else { 35. } * u.type_scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(u.text_primary),
         );
@@ -197,19 +225,21 @@ impl ForgeShell {
         }
         let mut hero = col()
             .flex_none()
-            .pt(u.p(if compact { 20. } else { 30. }))
+            .bg(material(u, tint, if u.light() { 0.095 } else { 0.155 }))
+            .pt(u.p(if compact { 18. } else { 25. }))
+            .pb(u.p(if compact { 16. } else { 20. }))
             .px(u.p(pad))
             .child(
                 row()
-                    .gap(u.p(if compact { 15. } else { 21. }))
-                    .child(badge(u, &item.category, if compact { 58. } else { 76. }))
+                    .gap(u.p(if compact { 11. } else { 17. }))
+                    .child(artwork(u, &item.id, if compact { 76. } else { 114. }))
                     .child(copy)
                     .when(inline, |d| d.child(self.extension_actions(u, cx))),
             );
         if let Some(l) = model.listing() {
             hero = hero.child(
                 paragraph(u, l.metadata.description.clone())
-                    .mt(u.p(16.))
+                    .mt(u.p(13.))
                     .text_size(u.p(15. * u.type_scale))
                     .line_height(u.p(23. * u.type_scale))
                     .text_color(u.ink()),
@@ -218,6 +248,8 @@ impl ForgeShell {
         if item.installed {
             let reason = if item.damaged && item.download().is_none() {
                 "The local package is damaged. Uninstall to remove it.".into()
+            } else if item.damaged && item.download() == Some(Change::Update) {
+                "The local package is damaged. Update or remove it before use.".into()
             } else if item.damaged {
                 "The local package is damaged. Repair or remove it before use.".into()
             } else if let Some(l) = model.listing().filter(|l| !l.compatible()) {
@@ -287,55 +319,19 @@ impl ForgeShell {
         pad: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let narrow = width - pad * 2. < 385. * u.type_scale;
-        let mut tabs = row()
-            .flex_none()
-            .pl(u.p(pad))
-            .mt(u.p(14.))
-            .border_b_1()
-            .border_color(u.border_subtle)
-            .id("extension-tabs")
-            .role(gpui::Role::TabList)
-            .gap_x(u.p(if narrow { 14. } else { 33. }));
-        for section in Section::ALL {
-            let active = self.ui.extensions.section == section;
-            let name = section.name();
-            tabs = tabs.child(
-                u.hit(format!("extension-tab-{name}"), cx, move |s, _| {
-                    s.ui.extensions.section(section)
-                })
-                .h(u.p(44. * u.type_scale))
-                .px(u.p(3.))
-                .rounded_none()
-                .aria_label(name)
-                .role(gpui::Role::Tab)
-                .aria_selected(active)
-                .tooltip(u.hint(format!("{name}  ·  Ctrl Tab to cycle sections")))
-                .border_b_2()
-                .border_color(if active {
-                    u.active()
-                } else {
-                    gpui::transparent_black()
-                })
-                .child(
-                    u.label(
-                        name,
-                        if narrow { 13. } else { 14. },
-                        if active {
-                            u.text_primary
-                        } else {
-                            u.text_secondary
-                        },
-                    )
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    }),
-                ),
-            );
-        }
-        tabs
+        let span = (width - 2. * pad).min(356. * u.type_scale);
+        segments(
+            u,
+            "extension-tabs",
+            span,
+            Section::ALL.map(|s| (s, s.name())),
+            self.ui.extensions.section,
+            cx,
+            Extensions::section,
+        )
+        .ml(u.p(pad))
+        .mt(u.p(16.))
+        .mb(u.p(20.))
     }
 
     fn extension_aside(&self, u: &Ui, wide: bool, cx: &mut Context<Self>) -> Div {
@@ -343,73 +339,89 @@ impl ForgeShell {
         let scale = u.type_scale;
         let mut side = col()
             .flex_none()
-            .gap(u.p(4.))
-            .when(wide, |d| {
-                d.w(u.p(239. * scale))
-                    .pl(u.p(23. * scale))
-                    .border_l_1()
-                    .border_color(u.border_subtle)
-            })
-            .when(!wide, |d| {
-                d.pt(u.p(22.)).border_t_1().border_color(u.border_subtle)
-            });
+            .gap(u.p(21.))
+            .when(wide, |d| d.w(u.p(INSPECTOR_WIDTH * scale)).self_start());
         if let Some(l) = ext.catalog.listing() {
-            side = side.child(u.title("Package").mb(u.p(8.)));
-            for (name, value) in [
+            let mut package = detail_group_surface(u).py(u.p(3.));
+            for (index, (name, value)) in [
                 ("Version", l.metadata.version.to_string()),
                 ("Requires", format!("FORGE {}+", l.metadata.min_forge)),
                 ("Download", format!("{:.1} KiB", l.bytes as f64 / 1024.)),
                 ("License", l.metadata.license.clone()),
-            ] {
-                side = side.child(
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if index != 0 {
+                    package = package.child(detail_row_divider(u, 14.));
+                }
+                package = package.child(
                     row()
-                        .h(u.p(28. * scale))
-                        .gap(u.p(5.))
+                        .h(u.p(32. * scale))
+                        .px(u.p(14.))
+                        .gap(u.p(10.))
                         .child(u.label(name, 13., u.text_secondary).flex_none())
                         .child(space())
                         .child(
                             u.label(value.clone(), 13., u.text_primary)
                                 .font_weight(FontWeight::MEDIUM)
+                                .text_right()
                                 .id(format!("extension-info-{name}"))
                                 .tooltip(u.hint(value)),
                         ),
                 );
             }
-            side = side
-                .child(
-                    self.detail_button(u, Action::CopyDigest, "Copy SHA-256", cx)
-                        .h(u.p(32. * scale))
-                        .tooltip(u.hint("Copy the package’s SHA-256 digest"))
-                        .child(u.label("SHA-256", 13., u.text_secondary))
-                        .child(space())
-                        .child(
-                            u.label(format!("{}…", &l.sha256[..10]), 12., u.text_secondary)
-                                .font_family("JetBrains Mono"),
-                        )
-                        .child(u.mark("copy", 14., u.text_secondary).ml(u.p(4.))),
-                )
-                .child(u.line().my(u.p(13.)));
+            package = package.child(detail_row_divider(u, 14.)).child(
+                self.detail_button(u, Action::CopyDigest, "Copy SHA-256", cx)
+                    .h(u.p(34. * scale))
+                    .mx(u.p(4.))
+                    .px(u.p(10.))
+                    .gap(u.p(8.))
+                    .tooltip(u.hint("Copy the package’s SHA-256 digest"))
+                    .child(u.label("SHA-256", 13., u.text_secondary).flex_none())
+                    .child(space())
+                    .child(
+                        u.label(format!("{}…", &l.sha256[..10]), 12., u.ink())
+                            .font_family("JetBrains Mono")
+                            .text_right(),
+                    )
+                    .child(u.mark("copy", 14., u.active())),
+            );
+            side = side.child(detail_group(u, "Package", package));
         }
-        side = side.child(u.title("GitHub").mb(u.p(7.)));
-        for link in [Action::Source, Action::Contribute, Action::Suggest] {
+        let mut links = detail_group_surface(u).py(u.p(3.));
+        for (index, (link, icon)) in [
+            (Action::Source, "code"),
+            (Action::Contribute, "book"),
+            (Action::Suggest, "chat-text"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index != 0 {
+                links = links.child(detail_row_divider(u, 40.));
+            }
             let name = link.resource();
             let url = link.url(ext.catalog.listing());
-            side = side.child(
+            links = links.child(
                 self.detail_button(u, link, name, cx)
                     .role(gpui::Role::Link)
                     .aria_description(url.clone())
                     .tooltip(u.hint(url))
-                    .h(u.p(30. * scale))
-                    .pr(u.p(4.))
+                    .h(u.p(39. * scale))
+                    .mx(u.p(4.))
+                    .px(u.p(10.))
+                    .gap(u.p(10.))
+                    .child(u.mark(icon, 16., u.active()))
                     .child(
-                        u.label(name, 13., u.active())
+                        u.label(name, 13.5, u.text_primary)
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(space())
-                    .child(u.mark("arrow-out", 14., u.active())),
+                    .child(u.mark("arrow-out", 14., u.text_secondary)),
             );
         }
-        side
+        side.child(detail_group(u, "GitHub", links))
     }
 
     fn extension_overview(&self, u: &Ui, l: &Listing, width: f32, cx: &mut Context<Self>) -> Div {
@@ -419,34 +431,49 @@ impl ForgeShell {
         } else {
             "View contents"
         };
+        let mut guide = detail_group_surface(u);
+        let mut prose = col().px(u.p(16.)).py(u.p(15.)).gap(u.p(11.));
+        for block in l.metadata.readme.split("\n\n").map(str::trim) {
+            if !block.is_empty() {
+                prose = prose.child(paragraph(u, block.to_owned()).text_color(u.ink()));
+            }
+        }
+        guide = guide.child(prose).child(detail_row_divider(u, 14.)).child(
+            self.detail_button(u, Action::Contents, title, cx)
+                .mx(u.p(4.))
+                .my(u.p(4.))
+                .px(u.p(10.))
+                .py(u.p(9.))
+                .gap(u.p(11.))
+                .tooltip(u.hint("See all snippets, file templates and Assistant prompts"))
+                .child(
+                    row()
+                        .size(u.p(34.))
+                        .flex_none()
+                        .rounded(u.p(8.))
+                        .justify_center()
+                        .bg(u.active().opacity(if u.light() { 0.09 } else { 0.14 }))
+                        .child(u.mark("package", 18., u.active())),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .gap(u.p(2.))
+                        .child(
+                            u.label(title, 14., u.text_primary)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(
+                            paragraph(u, ext.catalog.item().summary.clone())
+                                .text_size(u.p(13. * u.type_scale))
+                                .line_height(u.p(18. * u.type_scale)),
+                        ),
+                )
+                .child(u.mark("right", 15., u.text_secondary)),
+        );
         let mut main = col()
-            .gap(u.p(15.))
-            .child(heading(u, "Getting started"))
-            .child(paragraph(u, l.metadata.readme.clone()))
-            .child(
-                self.detail_button(u, Action::Contents, title, cx)
-                    .border_1()
-                    .border_color(u.hairline())
-                    .px(u.p(14.))
-                    .py(u.p(12.))
-                    .gap(u.p(10.))
-                    .tooltip(u.hint("See all snippets, file templates and Assistant prompts"))
-                    .child(u.mark("package", 20., u.active()))
-                    .child(
-                        col()
-                            .flex_1()
-                            .gap(u.p(2.))
-                            .child(
-                                u.label(title, 14., u.text_primary)
-                                    .font_weight(FontWeight::SEMIBOLD),
-                            )
-                            .child(
-                                paragraph(u, ext.catalog.item().summary.clone())
-                                    .text_size(u.p(13. * u.type_scale)),
-                            ),
-                    )
-                    .child(u.mark("right", 15., u.text_secondary)),
-            );
+            .gap(u.p(21.))
+            .child(detail_group(u, "Getting started", guide));
         if let Some(content) = ext.example() {
             main = main.child(self.extension_example(u, width, content, cx));
         }
@@ -682,17 +709,19 @@ impl ForgeShell {
         let scroll = &ext.details;
         let inner = width - 2. * pad;
         let wide = inner >= 705. * u.type_scale;
+        let has_tabs = ext.catalog.listing().is_some();
         let main_width = if wide {
-            inner - 28. - 239. * u.type_scale
+            inner - DETAIL_COLUMN_GAP - INSPECTOR_WIDTH * u.type_scale
         } else {
             inner
         };
         let body = div()
             .flex()
             .flex_none()
-            .gap(u.p(28.))
-            .py(u.p(25.))
+            .gap(u.p(if wide { DETAIL_COLUMN_GAP } else { 22. }))
+            .pb(u.p(30.))
             .px(u.p(pad))
+            .when(!has_tabs, |d| d.pt(u.p(20.)))
             .when(!wide, |d| d.flex_col())
             .child(
                 self.extension_section(u, main_width, cx)
@@ -709,7 +738,7 @@ impl ForgeShell {
             .overflow_y_scroll()
             .track_scroll(scroll)
             .child(self.extension_hero(u, width, pad, cx))
-            .when(ext.catalog.listing().is_some(), |d| {
+            .when(has_tabs, |d| {
                 d.child(self.extension_tabs(u, width, pad, cx))
             })
             .child(body);

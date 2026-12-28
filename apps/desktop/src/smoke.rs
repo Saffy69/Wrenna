@@ -1,10 +1,11 @@
 //! Exercise the actual packaged window in a disposable Sierra profile.
 //! Only transient edits. No save, account or network commands.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use forge_app_core::AppCore;
 use forge_common::EnvironmentView as View;
-use gpui::{AnyWindowHandle, AsyncApp, Keystroke};
+use forge_ui::{ForgeShell, Root};
+use gpui::{AnyWindowHandle, AppContext, AsyncApp, Keystroke};
 use parking_lot::Mutex;
 use std::time::Duration;
 
@@ -20,6 +21,36 @@ async fn send(window: AnyWindowHandle, chord: &str, cx: &mut AsyncApp) -> Result
     cx.background_executor()
         .timer(Duration::from_millis(150))
         .await;
+    Ok(())
+}
+
+async fn extensions(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<()> {
+    let root = window
+        .downcast::<Root>()
+        .context("Missing FORGE window root")?;
+    let shell = root
+        .update(cx, |root, _, _| {
+            root.view().clone().downcast::<ForgeShell>().ok()
+        })?
+        .context("Missing FORGE workbench")?;
+    for (key, id, section) in [
+        ("end", "forge.typescript-models", "Overview"),
+        ("up", "forge.rust-tools", "Overview"),
+        ("ctrl-tab", "forge.rust-tools", "Contents"),
+        ("ctrl-tab", "forge.rust-tools", "Changelog"),
+        ("ctrl-shift-tab", "forge.rust-tools", "Contents"),
+    ] {
+        send(window, key, cx).await?;
+        cx.read_entity(&shell, |shell, _| {
+            let observed = shell.selected_extension();
+            ensure!(
+                observed == (id, section),
+                "Expected {id} in {section} after {key}, found {observed:?}"
+            );
+            Ok(())
+        })?;
+    }
+    tracing::info!("FORGE extension catalog and detail navigation verified");
     Ok(())
 }
 
@@ -43,6 +74,9 @@ pub(super) async fn shortcuts(
             active == expected,
             "Expected {expected:?} after {key}, found {active:?}"
         );
+        if expected == View::Extensions {
+            extensions(window, cx).await?;
+        }
     }
 
     let initial_theme = core.lock().config().theme.clone();

@@ -4,13 +4,16 @@ from contextlib import redirect_stdout
 import io
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import tomllib
 import unittest
 
-from package import ROOT, TARGETS
-from package_archive import checksums, sha256, write_archive
+from package import GUIDES, ROOT, TARGETS, package_layout
+from package_archive import checksums, make_archive, sha256, write_archive
+from package_licenses import ASSET_LICENSES
 from release_assets import collect
+from test_package import native_header
 
 
 class PromotionTests(unittest.TestCase):
@@ -24,21 +27,43 @@ class PromotionTests(unittest.TestCase):
         self.tag = f"v{self.version}"
         self.sha = "2" * 40
         self.packages = {}
+        self.staging = {}
         lock = sha256(ROOT / "Cargo.lock")
+        toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
         for triple, platform in TARGETS.items():
             folder = self.incoming / f"forge-{platform}-test-1"
             folder.mkdir()
             root = home / f"forge-{self.version}-{platform}"
             root.mkdir()
+            executable, files = package_layout(platform)
+            for name in files - {"BUILD.txt"}:
+                (root / name).parent.mkdir(exist_ok=True, parents=True)
+                if name == executable:
+                    (root / name).write_bytes(native_header(platform))
+                elif name in GUIDES:
+                    shutil.copyfile(ROOT / name, root / name)
+                elif name.startswith("licenses/") and Path(name).name in ASSET_LICENSES:
+                    shutil.copyfile(ROOT / ASSET_LICENSES[Path(name).name], root / name)
+                else:
+                    (root / name).write_text(f"fixture {name}\n", encoding="utf-8")
             (root / "BUILD.txt").write_text(
-                f"FORGE {self.version}\nTarget {triple}\nCommit {self.sha}\nCargo.lock SHA-256  {lock}\n",
+                f"FORGE {self.version}\nTarget {triple}\nCommit {self.sha}\n"
+                f"rustc {toolchain} (fixture)\ncargo {toolchain} (fixture)\nCargo.lock SHA-256  {lock}\n",
                 encoding="utf-8",
             )
             suffix = ".tar.gz" if platform.startswith("linux-") else ".zip"
             archive = folder / (root.name + suffix)
-            write_archive(archive, root, "forge", {"BUILD.txt"})
-            (folder / (archive.name + ".sha256")).write_bytes(checksums(folder, [archive.name]))
+            make_archive(archive, root, executable, files, home / (root.name + "-check"))
             self.packages[platform] = archive
+            self.staging[platform] = root
+
+    def rewrite(self, platform, operation):
+        archive = self.packages[platform]
+        root = self.staging[platform]
+        executable, files = package_layout(platform)
+        archive.unlink()
+        operation(archive, root, executable, files | {"SHA256SUMS"})
+        (archive.parent / (archive.name + ".sha256")).write_bytes(checksums(archive.parent, [archive.name]))
 
     def test_promote_only_verified_payloads(self):
         with redirect_stdout(io.StringIO()):
@@ -74,3 +99,82 @@ class PromotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing package"):
             collect(self.incoming, self.dest, self.tag, self.sha)
         self.assertFalse(self.dest.exists())
+
+    def test_reject_incomplete_archive_with_valid_outer_checksum(self):
+        for platform in ("linux-x86_64", "macos-arm64", "windows-arm64"):
+            with self.subTest(platform=platform):
+                self.rewrite(
+                    platform,
+                    lambda archive, root, executable, files:
+                    write_archive(archive, root, executable, files - {executable}),
+                )
+                with self.assertRaisesRegex(ValueError, "Missing archive members"):
+                    collect(self.incoming, self.dest, self.tag, self.sha)
+                self.assertFalse(self.dest.exists())
+                archive = self.packages[platform]
+                archive.unlink()
+                self.rewrite_complete(platform)
+
+    def rewrite_complete(self, platform):
+        archive, root = self.packages[platform], self.staging[platform]
+        executable, files = package_layout(platform)
+        write_archive(archive, root, executable, files | {"SHA256SUMS"})
+        (archive.parent / (archive.name + ".sha256")).write_bytes(checksums(archive.parent, [archive.name]))
+
+    def test_reject_modified_payload_with_valid_outer_checksum(self):
+        platform = "windows-x86_64"
+        (self.staging[platform] / "docs/INSTALL.md").write_bytes(b"changed")
+        self.rewrite(platform, write_archive)
+        with self.assertRaisesRegex(ValueError, "Incorrect payload manifest"):
+            collect(self.incoming, self.dest, self.tag, self.sha)
+        self.assertFalse(self.dest.exists())
+
+    def test_reject_mislabeled_package_even_with_valid_inner_and_outer_checksums(self):
+        def replace(platform, name, data):
+            root = self.staging[platform]
+            _, files = package_layout(platform)
+            (root / name).write_bytes(data)
+            (root / "SHA256SUMS").write_bytes(checksums(root, files))
+            self.rewrite(platform, write_archive)
+
+        cases = [
+            ("windows-arm64", "forge.exe", native_header("windows-x86_64"), "native windows-arm64"),
+            ("linux-x86_64", "forge", native_header("linux-arm64"), "native linux-x86_64"),
+            ("macos-arm64", "FORGE.app/Contents/MacOS/forge", native_header("macos-x86_64"), "native macos-arm64"),
+            ("linux-arm64", "licenses/Extension-art.txt", b"old notice", "Extension-art.txt"),
+            ("macos-x86_64", "docs/INSTALL.md", b"old instructions", "INSTALL.md"),
+        ]
+        for platform, name, data, message in cases:
+            with self.subTest(platform=platform, name=name):
+                previous = (self.staging[platform] / name).read_bytes()
+                replace(platform, name, data)
+                with self.assertRaisesRegex(ValueError, message):
+                    collect(self.incoming, self.dest, self.tag, self.sha)
+                self.assertFalse(self.dest.exists())
+                replace(platform, name, previous)
+
+    def test_reject_build_record_with_incorrect_toolchain_or_lock(self):
+        platform = "linux-x86_64"
+        root = self.staging[platform]
+        _, files = package_layout(platform)
+        record = root / "BUILD.txt"
+        previous = record.read_text()
+        for header in ("rustc ", "cargo ", "Cargo.lock SHA-256  "):
+            with self.subTest(header=header):
+                record.write_text(previous.replace(header, header + "unexpected "), encoding="utf-8")
+                (root / "SHA256SUMS").write_bytes(checksums(root, files))
+                self.rewrite(platform, write_archive)
+                with self.assertRaisesRegex(ValueError, "source"):
+                    collect(self.incoming, self.dest, self.tag, self.sha)
+                self.assertFalse(self.dest.exists())
+
+    def test_select_latest_successful_archives_in_repeated_run(self):
+        older = self.packages["macos-x86_64"].parent
+        shutil.copytree(older, older.with_name("forge-macos-x86_64-test-2"))
+        self.packages["macos-x86_64"].write_bytes(b"outdated")
+        with redirect_stdout(io.StringIO()):
+            collect(self.incoming, self.dest, self.tag, self.sha)
+        self.assertNotEqual(
+            (self.dest / self.packages["macos-x86_64"].name).read_bytes(),
+            self.packages["macos-x86_64"].read_bytes(),
+        )

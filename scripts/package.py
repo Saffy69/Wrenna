@@ -14,7 +14,7 @@ import tempfile
 import tomllib
 
 from package_archive import make_archive, sha256
-from package_licenses import write_licenses
+from package_licenses import ASSET_LICENSES, write_licenses
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,9 +28,14 @@ TARGETS = {
     "aarch64-pc-windows-msvc": "windows-arm64",
 }
 MAC_EXECUTABLE = "FORGE.app/Contents/MacOS/forge"
+MAC_RESOURCES = {
+    "FORGE.app/Contents/Info.plist",
+    "FORGE.app/Contents/Resources/FORGE.icns",
+    "FORGE.app/Contents/_CodeSignature/CodeResources",
+}
 GUIDES = {"LICENSE", "docs/INSTALL.md", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
 LICENSES = {
-    "Inter-OFL.txt", "JetBrainsMono-OFL.txt", "Rust-library.html",
+    *ASSET_LICENSES, "Rust-library.html",
     "Crates.txt", "Notices.txt", "Declared-only.txt",
 }
 
@@ -92,7 +97,7 @@ def embedded_files():
         yield assets / "fonts" / f"{name}.ttf"
     for index in range(7):
         yield assets / f"person{index}.png"
-    for folder in ("appearance", "icons", "symbols"):
+    for folder in ("appearance", "icons", "symbols", "extension-art"):
         for path in (assets / folder).iterdir():
             if path.suffix in {".svg", ".png", ".webp"} and not path.name.endswith("-inlay.svg"):
                 yield path
@@ -180,28 +185,29 @@ def build_details(version, revision, target, binary):
     return "\n".join(lines) + "\n"
 
 
+def package_layout(platform):
+    system = platform.split("-")[0]
+    executable = {"linux": "forge", "macos": MAC_EXECUTABLE, "windows": "forge.exe"}[system]
+    files = GUIDES | {executable, "README.md", "BUILD.txt"} | {f"licenses/{name}" for name in LICENSES}
+    if system == "macos":
+        files |= MAC_RESOURCES
+    return executable, files
+
+
 def stage(root, binary, target, version, revision):
     root.mkdir()
     platform = TARGETS[target]
     system = platform.split("-")[0]
-    files = GUIDES | {"README.md", "BUILD.txt"} | {f"licenses/{name}" for name in LICENSES}
+    executable, files = package_layout(platform)
     for name in GUIDES:
         (root / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / name, root / name)
     write_licenses(ROOT, root / "licenses", target, version)
     if system == "macos":
-        executable = MAC_EXECUTABLE
         mac_bundle(root, binary, version)
-        files |= {
-            "FORGE.app/Contents/Info.plist",
-            "FORGE.app/Contents/Resources/FORGE.icns",
-            "FORGE.app/Contents/_CodeSignature/CodeResources",
-        }
     else:
-        executable = "forge.exe" if system == "windows" else "forge"
         shutil.copyfile(binary, root / executable)
         (root / executable).chmod(0o755)
-    files.add(executable)
     check_binary(root / executable, platform)
 
     details = build_details(version, revision, target, root / executable)
@@ -217,8 +223,8 @@ The [workbench guide](docs/WORKBENCH.md) covers projects and tools.
 Read [Live Sessions](docs/LIVE_SESSIONS.md) before sharing history or files with others.
 Local history and exports are stored in plain text.
 
-See [build details](BUILD.txt), the [FORGE license](LICENSE), [dependencies](licenses/Crates.txt),
-[notices](licenses/Notices.txt) and [declared licenses](licenses/Declared-only.txt).
+See [build details](BUILD.txt), the [FORGE license](LICENSE), [extension artwork](licenses/Extension-art.txt),
+[dependencies](licenses/Crates.txt), [notices](licenses/Notices.txt) and [declared licenses](licenses/Declared-only.txt).
 SHA256SUMS covers the files in this folder.
 """
     (root / "README.md").write_text(readme, encoding="utf-8", newline="\n")

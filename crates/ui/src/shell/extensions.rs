@@ -165,6 +165,12 @@ impl Extensions {
 }
 
 impl ForgeShell {
+    #[doc(hidden)]
+    pub fn selected_extension(&self) -> (&str, &str) {
+        let extensions = &self.ui.extensions;
+        (&extensions.catalog.item().id, extensions.section.name())
+    }
+
     pub(super) fn prepare_extensions(
         &mut self,
         view: View,

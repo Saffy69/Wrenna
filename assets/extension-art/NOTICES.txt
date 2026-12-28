@@ -1,0 +1,16 @@
+FORGE extension artwork
+
+These icons identify the languages and tools supported by community packs.
+FORGE and these packs are independent projects. The language projects do
+not sponsor or endorse them.
+
+Rust Field Kit uses the Rust programming language logo, owned by the Rust
+Foundation and distributed under Creative Commons Attribution 4.0.
+https://github.com/rust-lang/rust-artwork/tree/master/logo
+https://creativecommons.org/licenses/by/4.0/
+The cogwheel and R have been redrawn, recolored, shaded and placed on an
+enamel tile. The Rust name and logo are trademarks of the Rust Foundation.
+https://rustfoundation.org/policy/rust-trademark-policy/
+
+Other lettering, illustrations and tile designs are FORGE artwork.
+Language and product names and trademarks belong to their respective owners.

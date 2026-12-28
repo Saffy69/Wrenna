@@ -19,6 +19,11 @@ NOTICE = re.compile(
 )
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICES = Path(__file__).resolve().with_name("notices")
+ASSET_LICENSES = {
+    "Inter-OFL.txt": "assets/fonts/Inter-OFL.txt",
+    "JetBrainsMono-OFL.txt": "assets/fonts/JetBrainsMono-OFL.txt",
+    "Extension-art.txt": "assets/extension-art/NOTICES.txt",
+}
 
 
 def load_notices(folder):
@@ -148,11 +153,17 @@ def crate_notices(cache, package):
     return declared or "See Notices.txt", texts
 
 
+def copy_asset_licenses(root, out):
+    for filename, source in ASSET_LICENSES.items():
+        data = (root / source).read_bytes()
+        if not data.strip():
+            raise ValueError(f"Empty asset notice {source}")
+        (out / filename).write_bytes(data)
+
+
 def write_licenses(root, out, target, version):
     out.mkdir()
-    for font in ("Inter", "JetBrainsMono"):
-        filename = f"{font}-OFL.txt"
-        shutil.copyfile(root / "assets/fonts" / filename, out / filename)
+    copy_asset_licenses(root, out)
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=root, encoding="utf-8")
     rust_notices = Path(sysroot.strip()) / "share/doc/rust/COPYRIGHT-library.html"
     shutil.copyfile(rust_notices, out / "Rust-library.html")

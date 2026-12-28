@@ -1,34 +1,80 @@
 """Select verified native packages from one desktop workflow run, without rebuilding."""
 
 import argparse
+import hashlib
 import re
 import shutil
+import stat
 import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
 
-from package import ROOT, TARGETS
+from package import GUIDES, ROOT, TARGETS, matches_target, package_layout
 from package_archive import checksums, sha256
+from package_licenses import ASSET_LICENSES
 
 
-def build_info(archive, folder):
-    """Read the single build record directly, without extracting or executing the app."""
-    member = folder + "/BUILD.txt"
+def verify_payload(archive, folder, platform):
+    """Check the complete package and return its build record without extracting it."""
+    executable, files = package_layout(platform)
+    pending = {f"{folder}/{name}": name for name in files | {"SHA256SUMS"}}
+    digests = {}
+    records = {}
+
+    def check(member, mode, size, stream):
+        name = pending.pop(member, None)
+        if name is None:
+            raise ValueError(f"Unexpected or duplicate member {member!r}")
+        if mode != (0o755 if name == executable else 0o644) or size <= 0:
+            raise ValueError(f"Incorrect size or permissions for {name}")
+        h = hashlib.sha256()
+        if name in {"BUILD.txt", "SHA256SUMS"}:
+            if size > 65536:
+                raise ValueError(f"Oversized {name}")
+            data = records[name] = stream.read(size)
+            if len(data) != size:
+                raise ValueError(f"Incomplete {name}")
+            h.update(data)
+        else:
+            remaining = size
+            while chunk := stream.read(1024 * 1024):
+                # Recheck the actual executable, not just the target printed in BUILD.txt.
+                if name == executable and remaining == size and not matches_target(chunk, platform):
+                    raise ValueError(f"Expected a native {platform} executable")
+                h.update(chunk)
+                remaining -= len(chunk)
+            if remaining:
+                raise ValueError(f"Incomplete {name}")
+        if name != "SHA256SUMS":
+            digests[name] = h.hexdigest()
+
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as package:
-            [record] = [item for item in package.infolist() if item.filename == member]
-            if record.file_size > 65536:
-                raise ValueError("Oversized build record")
-            data = package.read(record)
+            for member in package.infolist():
+                mode = member.external_attr >> 16
+                if member.create_system != 3 or not stat.S_ISREG(mode):
+                    raise ValueError(f"Expected a regular file for {member.orig_filename}")
+                with package.open(member) as stream:
+                    check(member.orig_filename, stat.S_IMODE(mode), member.file_size, stream)
     else:
-        with tarfile.open(archive, "r:gz") as package:
-            [record] = [item for item in package if item.name == member]
-            if not record.isfile() or record.size > 65536:
-                raise ValueError("Invalid build record")
-            with package.extractfile(record) as stream:
-                data = stream.read()
-    return data.decode("utf-8").splitlines()
+        with tarfile.open(archive, "r|gz") as package:
+            for member in package:
+                if member.type != tarfile.REGTYPE:
+                    raise ValueError(f"Expected a regular file for {member.name}")
+                with package.extractfile(member) as stream:
+                    check(member.name, member.mode, member.size, stream)
+    if pending:
+        raise ValueError(f"Missing archive members {sorted(pending)}")
+    expected = "".join(f"{digests[name]}  {name}\n" for name in sorted(files)).encode("ascii")
+    if records["SHA256SUMS"] != expected:
+        raise ValueError(f"Incorrect payload manifest for {platform}")
+    source_files = {name: name for name in GUIDES}
+    source_files.update({f"licenses/{name}": path for name, path in ASSET_LICENSES.items()})
+    for name, path in source_files.items():
+        if digests[name] != sha256(ROOT / path):
+            raise ValueError(f"Packaged {name} does not match the release source for {platform}")
+    return records["BUILD.txt"].decode("utf-8").splitlines()
 
 
 def collect(incoming, dest, tag, revision):
@@ -39,11 +85,13 @@ def collect(incoming, dest, tag, revision):
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Expected the full source revision")
 
+    with (ROOT / "rust-toolchain.toml").open("rb") as stream:
+        toolchain = tomllib.load(stream)["toolchain"]["channel"]
     lock = "Cargo.lock SHA-256  " + sha256(ROOT / "Cargo.lock")
     selected = {}
     for directory in incoming.iterdir():
         match = re.fullmatch(r"forge-([a-z0-9_-]+)-test-([1-9][0-9]*)", directory.name)
-        if not match or match[1] not in TARGETS.values() or not directory.is_dir():
+        if not match or match[1] not in TARGETS.values() or directory.is_symlink() or not directory.is_dir():
             raise ValueError(f"Unexpected artifact {directory.name}")
         # Actions can retain successful jobs from a previous attempt of the same run.
         platform, attempt = match[1], int(match[2])
@@ -64,8 +112,14 @@ def collect(incoming, dest, tag, revision):
             raise ValueError(f"Expected only the package and checksum for {platform}")
         if checksums(folder, [archive.name]) != sidecar.read_bytes():
             raise ValueError(f"Incorrect checksum for {platform}")
-        details = build_info(archive, stem)
-        if details[:3] != [f"FORGE {version}", f"Target {triple}", f"Commit {revision}"] or lock not in details:
+        details = verify_payload(archive, stem, platform)
+        if (
+            len(details) < 6
+            or details[:3] != [f"FORGE {version}", f"Target {triple}", f"Commit {revision}"]
+            or not details[3].startswith(f"rustc {toolchain} ")
+            or not details[4].startswith(f"cargo {toolchain} ")
+            or details[5] != lock
+        ):
             raise ValueError(f"Build does not match the release source for {platform}")
         assets.extend((archive, sidecar))
 

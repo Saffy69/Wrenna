@@ -1,5 +1,6 @@
 use super::*;
 use forge_extensions::CatalogSource;
+use gpui::{ObjectFit, StyledImage, linear_color_stop, linear_gradient};
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 use std::rc::Rc;
 
@@ -23,8 +24,8 @@ impl Default for List {
 
 impl List {
     pub fn prepare(&mut self, u: &Ui, catalog: &Catalog) {
-        let heading = u.p(38. * u.type_scale);
-        let item = u.p(72. * u.type_scale.max(1.));
+        let heading = heading_height(u);
+        let item = u.p(item_height(u));
         let key = (catalog.revision, heading, item);
         if key != self.measured {
             self.measured = key;
@@ -46,28 +47,70 @@ impl List {
     }
 }
 
-/// Category is plain data. Never use it as an asset path.
-pub(super) fn badge(u: &Ui, category: &str, size: f32) -> Div {
-    let (icon, ink) = match category {
-        "Rust" => ("rust", u.color(0xffb585, 0xb44d15)),
-        "CSS" => ("css", u.color(0xccabff, 0x7042ba)),
-        "Go" => ("go", u.color(0x76d9ed, 0x09798e)),
-        "JavaScript" => ("javascript", u.color(0xffd669, 0x966400)),
-        "Markdown" => ("markdown", u.color(0x9abefa, 0x345eaa)),
-        "Python" => ("python", u.color(0x81c9ff, 0x226398)),
-        "TypeScript" => ("typescript", u.color(0x80b5ff, 0x215dbc)),
-        "Review" => ("checked", u.color(0x73dcb5, 0x087554)),
-        _ => ("extensions", u.active()),
-    };
-    row()
+fn heading_height(u: &Ui) -> Pixels {
+    u.p(34. * u.type_scale)
+}
+
+fn item_height(u: &Ui) -> f32 {
+    64. * u.type_scale.max(1.)
+}
+
+/// Only compiled artwork is supported. Names and categories in a catalog are
+/// display data, and new entries use the neutral icon until one ships in FORGE.
+pub(super) fn identity(id: &str) -> (&'static str, u32, u32) {
+    match id {
+        "forge.css-layout" => ("forge.css-layout.png", 0xaf9ef2, 0x633eaa),
+        "forge.go-services" => ("forge.go-services.png", 0x75d1e5, 0x176a81),
+        "forge.javascript-collections" => ("forge.javascript-collections.png", 0xf0c85e, 0x8c5f13),
+        "forge.markdown-team" => ("forge.markdown-team.png", 0x9bd2a4, 0x286540),
+        "forge.python-data" => ("forge.python-data.png", 0x80c3ff, 0x255e93),
+        "forge.review-lab" => ("forge.review-lab.png", 0xe997d5, 0x883968),
+        "forge.rust-tools" => ("forge.rust-tools.png", 0xffb38a, 0x9b441d),
+        "forge.typescript-models" => ("forge.typescript-models.png", 0x86b4fa, 0x235eac),
+        _ => ("fallback.png", 0xb0bacd, 0x4e5e78),
+    }
+}
+
+pub(super) fn artwork(u: &Ui, id: &str, size: f32) -> gpui::Img {
+    gpui::img(identity(id).0)
+        .size(u.p(size).round())
+        .object_fit(ObjectFit::Contain)
         .flex_none()
-        .size(u.p(size))
-        .justify_center()
-        .rounded(u.p(size * 0.235))
-        .bg(ink.opacity(if u.light() { 0.105 } else { 0.14 }))
+}
+
+pub(super) fn material(u: &Ui, tint: Hsla, amount: f32) -> gpui::Background {
+    linear_gradient(
+        145.,
+        linear_color_stop(u.bg_elevated.blend(tint.opacity(amount)), 0.),
+        linear_color_stop(u.bg_canvas.blend(tint.opacity(amount * 0.075)), 1.),
+    )
+}
+
+/// The thumb moves using the same reversible spring as FORGE's settings.
+fn segment_thumb(
+    u: &Ui,
+    id: &'static str,
+    index: usize,
+    w: f32,
+    h: f32,
+) -> impl IntoElement + use<> {
+    div()
+        .absolute()
+        .top(u.p(3.))
+        .w(u.p(w))
+        .h(u.p(h))
+        .rounded(u.p(7.))
+        .bg(u.bg_elevated)
         .border_1()
-        .border_color(ink.opacity(0.12))
-        .child(u.mark(icon, size * 0.60, ink))
+        .border_color(u.hairline())
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::black().opacity(if u.light() { 0.13 } else { 0.27 }),
+            offset: gpui::point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .with_spring(id, u.spring(u.p(3. + w * index as f32)), |d, x| d.left(x))
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +126,7 @@ impl Layout {
         let catalog = if hidden {
             0.
         } else {
-            (width * 0.297).clamp(292., 380.)
+            (width * 0.268).clamp(271., 354.)
         };
         Self {
             rail,
@@ -92,6 +135,86 @@ impl Layout {
         }
     }
 }
+
+/// Use the same track geometry for navigation and filtering. Keep the hit targets
+/// stationary while the selection moves, including during rapid keyboard input.
+pub(super) fn segments<T: Copy + Eq + 'static>(
+    u: &Ui,
+    id: &'static str,
+    width: f32,
+    options: [(T, &'static str); 3],
+    selected: T,
+    cx: &mut Context<ForgeShell>,
+    on_select: impl Fn(&mut Extensions, T) + Copy + 'static,
+) -> gpui::Stateful<Div> {
+    let filters = id == "extension-filters";
+    let w = (width - 6.) / 3.;
+    let h = (if filters { 25. } else { 29. }) * u.type_scale;
+    let mut track = row()
+        .id(id)
+        .relative()
+        .flex_none()
+        .w(u.p(width))
+        .h(u.p(h + 6.))
+        .p(u.p(3.))
+        .rounded(u.p(10.))
+        .bg(u
+            .text_primary
+            .opacity(if u.light() { 0.068 } else { 0.078 }))
+        .role(gpui::Role::TabList)
+        .aria_label(if filters {
+            "Browse extensions"
+        } else {
+            "Extension details"
+        });
+    if let Some(index) = options.iter().position(|(option, _)| *option == selected) {
+        track = track.child(segment_thumb(u, id, index, w, h));
+    }
+    for (option, name) in options {
+        let active = option == selected;
+        let font = if filters {
+            (w / (6.2 * u.type_scale)).min(12.5)
+        } else {
+            13.
+        };
+        let tip = if filters {
+            name.into()
+        } else {
+            format!("{name}  ·  Ctrl Tab to cycle sections")
+        };
+        track = track.child(
+            u.choice(
+                format!("{id}-{name}"),
+                active.then(gpui::transparent_black),
+                cx,
+                move |s, _| on_select(&mut s.ui.extensions, option),
+            )
+            .w(u.p(w))
+            .h(u.p(h))
+            .justify_center()
+            .rounded(u.p(7.))
+            .role(gpui::Role::Tab)
+            .aria_label(name)
+            .aria_selected(active)
+            .tooltip(u.hint(tip))
+            .child(
+                u.label(name, font, if active { u.text_primary } else { u.ink() })
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    }),
+            ),
+        );
+    }
+    track
+}
+
+const BROWSE: [(Filter, &str); 3] = [
+    (Filter::All, "All"),
+    (Filter::Group(Group::Installed), "Installed"),
+    (Filter::Group(Group::Updates), "Updates"),
+];
 
 pub(super) fn chip(
     u: &Ui,
@@ -104,9 +227,9 @@ pub(super) fn chip(
         .justify_center()
         .h(u.p(if small { 24. } else { 29. } * u.type_scale))
         .px(u.p(if small { 8. } else { 13. }))
-        .rounded(u.p(7.))
+        .rounded_full()
         .border_1()
-        .border_color(u.text_muted.opacity(if u.light() { 0.27 } else { 0.28 }))
+        .border_color(u.hairline())
         .bg(u.bg_elevated)
         .child(
             u.label(label, if small { 12. } else { 13. }, u.text_primary)
@@ -254,7 +377,7 @@ impl ForgeShell {
         row()
             .flex_none()
             .mx(u.p(19.))
-            .mb(u.p(14.))
+            .mb(u.p(11.))
             .h(u.p(35. * u.type_scale))
             .rounded(u.p(9.))
             .bg(u.bg_elevated)
@@ -397,7 +520,7 @@ impl ForgeShell {
             .child(
                 row()
                     .flex_none()
-                    .h(u.p(64.))
+                    .h(u.p(58.))
                     .pl(u.p(23.))
                     .pr(u.p(14.))
                     .gap(u.p(3.))
@@ -426,23 +549,47 @@ impl ForgeShell {
                     .child(self.sidebar_toggle(u, cx)),
             )
             .child(self.extension_search(u, cx))
-            .when(model.filter != Filter::All, |d| {
-                d.child(
-                    row().px(u.p(19.)).pb(u.p(12.)).flex_none().child(
-                        u.hit("clear-extension-filter", cx, |s, _| {
-                            let ext = &mut s.ui.extensions;
-                            ext.refine(Filter::All, ext.catalog.query.clone());
-                        })
-                        .aria_label("Clear filter")
-                        .bg(u.select())
-                        .gap(u.p(8.))
-                        .px(u.p(10.))
-                        .h(u.p(25.))
-                        .child(u.label(model.filter.label(), 12.5, u.active()))
-                        .child(u.mark("close", 12., u.active())),
-                    ),
-                )
-            })
+            .when(
+                BROWSE.iter().any(|(filter, _)| *filter == model.filter),
+                |d| {
+                    d.child(
+                        segments(
+                            u,
+                            "extension-filters",
+                            width - 39.,
+                            BROWSE,
+                            model.filter,
+                            cx,
+                            |ext, filter| {
+                                ext.refine(filter, ext.catalog.query.clone());
+                                ext.focus = Some(false);
+                            },
+                        )
+                        .mx(u.p(19.))
+                        .mb(u.p(11.)),
+                    )
+                },
+            )
+            .when(
+                !BROWSE.iter().any(|(filter, _)| *filter == model.filter),
+                |d| {
+                    d.child(
+                        row().px(u.p(19.)).pb(u.p(12.)).flex_none().child(
+                            u.hit("clear-extension-filter", cx, |s, _| {
+                                let ext = &mut s.ui.extensions;
+                                ext.refine(Filter::All, ext.catalog.query.clone());
+                            })
+                            .aria_label("Clear filter")
+                            .bg(u.select())
+                            .gap(u.p(8.))
+                            .px(u.p(10.))
+                            .h(u.p(25.))
+                            .child(u.label(model.filter.label(), 12.5, u.active()))
+                            .child(u.mark("close", 12., u.active())),
+                        ),
+                    )
+                },
+            )
             .child(area)
             .child(
                 row()
@@ -494,7 +641,7 @@ impl ForgeShell {
         .flex_none()
         .rounded_none()
         .w_full()
-        .h(u.p(38. * u.type_scale))
+        .h(heading_height(u))
         .tooltip(u.hint(if open {
             "Collapse group"
         } else {
@@ -550,9 +697,15 @@ impl ForgeShell {
         let model = &ext.catalog;
         let item = &model.snapshot.items[i];
         let active = model.group == group && model.selected() == i;
-        let compact = width < 336. * u.type_scale;
+        let compact = width < 322. * u.type_scale;
         let id = format!("extension-{}-{}", group.label(), item.id);
-        let info = if compact && item.installed && item.download().is_some() {
+        let foreground = u.active();
+        let fill = if active {
+            u.bg_elevated
+        } else {
+            u.active().opacity(0.10)
+        };
+        let info = if compact && item.installed {
             item.status().into()
         } else if item.installed {
             format!("{}  ·  {}", item.category, item.status())
@@ -562,10 +715,9 @@ impl ForgeShell {
             item.category.clone()
         };
         let tip = format!("{}  ·  {}\n{}", item.name, item.id, item.summary);
-        let mut second = row()
+        let metadata = row()
             .min_w_0()
             .w_full()
-            .h(u.p(26. * u.type_scale))
             .gap(u.p(6.))
             .when(item.installed, |d| {
                 d.child(u.dot(
@@ -579,43 +731,66 @@ impl ForgeShell {
                     },
                 ))
             })
-            .child(u.label(info, 12.5, u.text_secondary))
-            .child(space());
-        if ext.worker.idle()
+            .child(u.label(info, 12.5, u.text_secondary));
+        let action = if ext.worker.idle()
             && let Some(change) = item.download()
         {
             let tip = format!("{} {} from GitHub", change.label(), item.name);
-            second = second.child(
-                chip(
-                    u,
-                    u.hit(format!("{id}-action"), cx, move |s, cx| {
-                        s.ui.extensions.select(group, i);
-                        s.extension_action(Action::Change(change), cx);
-                    }),
-                    change.label(),
-                    true,
+            Some(
+                u.hit(format!("{id}-action"), cx, move |s, cx| {
+                    s.ui.extensions.select(group, i);
+                    s.extension_action(Action::Change(change), cx);
+                })
+                .flex_none()
+                .justify_center()
+                .h(u.p(24. * u.type_scale))
+                .px(u.p(10.))
+                .rounded_full()
+                .bg(fill)
+                .child(
+                    u.label(change.label(), 12., foreground)
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
+                .role(gpui::Role::Button)
                 .aria_label(tip.clone())
                 .tooltip(u.hint(tip))
-                .min_w(u.p(58.)),
-            );
+                .min_w(u.p(60.)),
+            )
         } else if item.installed {
             let tip = format!("Manage {}", item.name);
-            second = second.child(
+            Some(
                 u.hit(format!("{id}-manage"), cx, move |s, _| {
                     s.ui.extensions.select(group, i);
                     s.ui.extensions.show_menu(Menu::Manage);
                 })
                 .aria_label(tip.clone())
                 .tooltip(u.hint(tip))
-                .size(u.p(26.))
+                .h(u.p(26.))
+                .w(u.p(60.))
                 .justify_center()
                 .flex_none()
                 .child(u.mark("settings", 16., u.text_secondary)),
-            );
-        }
-        let height = 72. * u.type_scale.max(1.);
-        let pad = if compact { 10. } else { 14. };
+            )
+        } else {
+            None
+        };
+        // Keep titles on a full line in narrow layouts and at larger text sizes.
+        // The action stays in the same trailing column for every row.
+        let (inline_action, trailing_action) = if compact {
+            (action, None)
+        } else {
+            (None, action)
+        };
+        let metadata = if compact {
+            metadata
+                .h(u.p(26. * u.type_scale))
+                .child(space())
+                .when_some(inline_action, |d, button| d.child(button))
+        } else {
+            metadata
+        };
+        let height = item_height(u);
+        let pad = if compact { 8. } else { 11. };
         row().w_full().px(u.p(9.)).h(u.p(height)).child(
             u.choice(id, active.then(|| u.select()), cx, move |s, _| {
                 s.ui.extensions.select(group, i)
@@ -629,17 +804,19 @@ impl ForgeShell {
             .aria_label(item.name.clone())
             .aria_selected(active)
             .tooltip(u.hint(tip))
-            .child(badge(u, &item.category, if compact { 38. } else { 43. }))
+            .child(artwork(u, &item.id, if compact { 44. } else { 49. }))
             .child(
                 col()
                     .flex_1()
-                    .gap(u.p(1.))
+                    .min_w_0()
+                    .gap(u.p(if compact { 1. } else { 3. }))
                     .child(
                         u.label(item.name.clone(), 14., u.text_primary)
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(second),
-            ),
+                    .child(metadata),
+            )
+            .when_some(trailing_action, |d, button| d.child(button)),
         )
     }
 }
