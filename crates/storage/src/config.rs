@@ -1,6 +1,6 @@
 use forge_common::{EnvironmentView, ForgeError, ForgeResult, LayoutPreset};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{fs, io, io::Write, path::Path};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TypographyConfig {
@@ -211,23 +211,85 @@ impl Default for ForgeConfig {
 
 impl ForgeConfig {
     pub fn load_or_create(path: &Path) -> ForgeResult<Self> {
-        if !path.exists() {
-            let cfg = Self::default();
-            cfg.save(path)?;
-            return Ok(cfg);
-        }
-        let raw = std::fs::read_to_string(path)?;
+        let raw = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let config = Self::default();
+                let pending = config.prepare_write(path, None)?;
+                match pending.persist_noclobber(path) {
+                    Ok(_) => return Ok(config),
+                    // Another launch created this file while we were
+                    // preparing it. Keep that profile and load its config.
+                    Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                        fs::read_to_string(path)?
+                    }
+                    Err(error) => return Err(error.error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
         toml::from_str(&raw).map_err(|e| ForgeError::Storage(format!("invalid TOML config: {e}")))
     }
 
     pub fn save(&self, path: &Path) -> ForgeResult<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        // Preserve an existing symlink to a user-managed config on save.
+        let resolved;
+        let path = match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => {
+                resolved = path.canonicalize()?;
+                resolved.as_path()
+            }
+            Ok(_) => path,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => path,
+            Err(error) => return Err(error.into()),
+        };
+        let permissions = match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                let permissions = meta.permissions();
+                if permissions.readonly() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "config file is read-only",
+                    )
+                    .into());
+                }
+                Some(permissions)
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "config path is not a regular file",
+                )
+                .into());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        self.prepare_write(path, permissions)?
+            .persist(path)
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    fn prepare_write(
+        &self,
+        path: &Path,
+        permissions: Option<fs::Permissions>,
+    ) -> ForgeResult<tempfile::NamedTempFile> {
         let encoded = toml::to_string_pretty(self)
             .map_err(|e| ForgeError::Storage(format!("failed to serialize config: {e}")))?;
-        std::fs::write(path, encoded)?;
-        Ok(())
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(encoded.as_bytes())?;
+        if let Some(permissions) = permissions {
+            file.as_file().set_permissions(permissions)?;
+        }
+        file.as_file().sync_all()?;
+        Ok(file)
     }
 }
 
@@ -249,5 +311,47 @@ mod tests {
             .replace("word_wrap = false", "");
         let previous = previous.split("[keyboard]").next().unwrap();
         assert_eq!(toml::from_str::<ForgeConfig>(previous).unwrap(), cfg);
+    }
+
+    #[test]
+    fn preparing_settings_preserves_the_old_file_until_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let initial = ForgeConfig::load_or_create(&path).unwrap();
+        let changed = ForgeConfig {
+            word_wrap: !initial.word_wrap,
+            ..initial.clone()
+        };
+        let pending = changed.prepare_write(&path, None).unwrap();
+        assert_eq!(ForgeConfig::load_or_create(&path).unwrap(), initial);
+        drop(pending);
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        changed.save(&path).unwrap();
+        assert_eq!(ForgeConfig::load_or_create(&path).unwrap(), changed);
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_follows_config_symlinks_and_preserves_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("user.toml");
+        let path = dir.path().join("config.toml");
+        let initial = ForgeConfig::load_or_create(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("user.toml", &path).unwrap();
+        let changed = ForgeConfig {
+            glass_mode: !initial.glass_mode,
+            ..initial
+        };
+        changed.save(&path).unwrap();
+        assert_eq!(fs::read_link(&path).unwrap(), Path::new("user.toml"));
+        assert_eq!(ForgeConfig::load_or_create(&target).unwrap(), changed);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
     }
 }

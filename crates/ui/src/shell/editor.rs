@@ -56,6 +56,11 @@ impl Endings {
         let mut crlf = false;
         let mut lf = false;
         for (i, _) in text.match_indices('\n') {
+            // Normalizing CRCRLF to CRLF would lose a literal CR when the
+            // buffer is saved. Keep these files verbatim like mixed files.
+            if text[..i].ends_with("\r\r") {
+                return Self::Mixed;
+            }
             if text[..i].ends_with('\r') {
                 crlf = true
             } else {
@@ -66,6 +71,15 @@ impl Endings {
             }
         }
         if crlf { Self::Crlf } else { Self::Lf }
+    }
+    pub fn after_save(self, text: &str) -> Self {
+        // A one-line save can temporarily remove every line ending. Keep
+        // the original convention for subsequent typing and Undo.
+        if self == Self::Crlf && !text.contains('\n') {
+            self
+        } else {
+            Self::detect(text)
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -743,6 +757,8 @@ impl Workspace {
     pub fn close(&mut self, i: usize) {
         if i < self.tabs.len() {
             let closing_active = self.current_index() == i;
+            let closing_left = self.primary == i;
+            let closing_right = self.secondary == Some(i);
             self.tabs.remove(i);
             for stack in [&mut self.back, &mut self.forward] {
                 stack.retain(|n| *n != i);
@@ -755,6 +771,23 @@ impl Workspace {
             for index in std::iter::once(&mut self.primary).chain(&mut self.secondary) {
                 if *index > i || *index == self.tabs.len() {
                     *index = index.saturating_sub(1);
+                }
+            }
+            // If the adjacent tab is already visible in the other pane,
+            // leave that editor where it is and reveal a different buffer.
+            if (closing_left || closing_right)
+                && self.secondary == Some(self.primary)
+                && self.tabs.len() > 1
+            {
+                let other = if self.primary + 1 < self.tabs.len() {
+                    self.primary + 1
+                } else {
+                    self.primary - 1
+                };
+                if closing_left && (!closing_right || self.focused == Pane::Right) {
+                    self.primary = other;
+                } else {
+                    self.secondary = Some(other);
                 }
             }
             if closing_active {
@@ -1409,6 +1442,7 @@ mod tests {
             ("a\r\nb\r\n", Endings::Crlf),
             ("a\nb", Endings::Lf),
             ("a\r\nb\n", Endings::Mixed),
+            ("a\r\rb\r\r\nc\r\n", Endings::Mixed),
         ] {
             assert_eq!(Endings::detect(text), mode);
             assert_eq!(
@@ -1417,6 +1451,44 @@ mod tests {
             );
         }
         assert_eq!(Endings::Crlf.encode("a\r\nb\n".into()), "a\r\nb\r\n");
+        for empty in ["", "one"] {
+            let convention = Endings::Crlf.after_save(empty);
+            assert_eq!(convention.encode("one\n".into()), "one\r\n");
+            assert_eq!(Endings::Lf.after_save(empty), Endings::Lf);
+        }
+    }
+
+    #[test]
+    fn closing_a_visible_tab_keeps_split_panes_distinct_when_possible() {
+        for pane in [Pane::Left, Pane::Right] {
+            let mut ws = Workspace::new(None, None);
+            ws.set_split(true);
+            ws.focused = pane;
+            ws.select_tab(2);
+            let other = if pane == Pane::Left {
+                Pane::Right
+            } else {
+                Pane::Left
+            };
+            ws.focused = other;
+            ws.select_tab(1);
+            let kept = ws.current().unwrap().id;
+            ws.focused = pane;
+            ws.close(2);
+            assert_eq!(ws.tabs[ws.index(other)].id, kept);
+            assert_eq!(ws.current_index(), 0);
+            assert_eq!(ws.current().unwrap().name(), "main.rs");
+            ws.close(0);
+            assert_eq!(ws.current().unwrap().id, kept);
+            assert_eq!(ws.index(other), ws.current_index());
+        }
+
+        // Closing a hidden tab must not undo a deliberate same-tab choice.
+        let mut ws = Workspace::new(None, None);
+        ws.set_split(true);
+        ws.select_tab(1);
+        ws.close(0);
+        assert_eq!(ws.index(Pane::Left), ws.index(Pane::Right));
     }
 
     #[test]

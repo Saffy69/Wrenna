@@ -122,6 +122,27 @@ fn complete(
     }));
     v.present_completion_items(cursor - len, prefix, items, cx);
 }
+/// GPUI indexes lines by LF. Keep both bytes of a CRLF outside the edit
+/// range, including in mixed files where the editor keeps the original text.
+fn line_bounds(text: &Rope, selection: &Range<usize>) -> (Range<usize>, &'static str) {
+    let start = text.line_start_offset(text.offset_to_point(selection.start).row);
+    let last = text.offset_to_point(selection.end);
+    let row = if !selection.is_empty() && last.column == 0 {
+        last.row.saturating_sub(1)
+    } else {
+        last.row
+    };
+    let end = text.line_end_offset(row);
+    if end < text.len() && end > start && text.char_at(end - 1) == Some('\r') {
+        (start..end - 1, "\r\n")
+    } else if end == text.len() && start >= 2 && text.char_at(start - 2) == Some('\r') {
+        // The final line has no separator. Reuse the one directly before it.
+        (start..end, "\r\n")
+    } else {
+        (start..end, "\n")
+    }
+}
+
 fn line_edit(text: &str, marker: &str) -> String {
     let remove = text
         .split('\n')
@@ -130,7 +151,8 @@ fn line_edit(text: &str, marker: &str) -> String {
         && !text.trim().is_empty();
     text.split('\n')
         .map(|line| {
-            let content = line.trim_start();
+            // A blank CRLF line still has its CR after splitting at LF.
+            let content = line.trim_start_matches(|c: char| c != '\r' && c.is_whitespace());
             let indent = &line[..line.len() - content.len()];
             if remove {
                 let rest = content.strip_prefix(marker).unwrap_or(content);
@@ -213,18 +235,12 @@ impl ForgeShell {
             _ => {
                 let text = v.text();
                 let range = v.selected_range();
-                let start = text.line_start_offset(text.offset_to_point(range.start).row);
-                let last = text.offset_to_point(range.end);
-                let end = if !range.is_empty() && last.column == 0 {
-                    range.end - 1
-                } else {
-                    text.line_end_offset(last.row)
-                };
+                let (Range { start, end }, separator) = line_bounds(text, &range);
                 if key == "delete_line" {
                     let delete = if end < text.len() {
-                        start..end + 1
+                        start..end + separator.len()
                     } else {
-                        start.saturating_sub(1)..end
+                        start.saturating_sub(separator.len())..end
                     };
                     v.set_selected_range(delete, cx);
                     v.replace("", window, cx);
@@ -232,7 +248,7 @@ impl ForgeShell {
                 }
                 let chunk = text.slice(start..end).to_string();
                 let replacement = if matches!(key, "duplicate" | "duplicate_up") {
-                    format!("{chunk}\n{chunk}")
+                    format!("{chunk}{separator}{chunk}")
                 } else {
                     comment(&chunk, lang)
                 };
@@ -240,7 +256,7 @@ impl ForgeShell {
                 v.replace(replacement.clone(), window, cx);
                 if matches!(key, "duplicate" | "duplicate_up") {
                     let delta = if key == "duplicate" {
-                        chunk.len() + 1
+                        chunk.len() + separator.len()
                     } else {
                         0
                     };
@@ -257,6 +273,29 @@ impl ForgeShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn line_commands_never_split_a_crlf_or_edit_the_following_line() {
+        let source = "α\r\n\r\nβ\nγ\r\nδ";
+        let text = Rope::from(source);
+        for (range, chunk, ending) in [
+            (0..0, "α", "\r\n"),
+            (0..4, "α", "\r\n"),
+            (4..4, "", "\r\n"),
+            (0..6, "α\r\n", "\r\n"),
+            (6..9, "β", "\n"),
+            (9..13, "γ", "\r\n"),
+            (13..15, "δ", "\r\n"),
+            (0..15, source, "\n"),
+        ] {
+            let (bounds, separator) = line_bounds(&text, &range);
+            assert_eq!(&source[bounds], chunk);
+            assert_eq!(separator, ending);
+        }
+        let edit = line_edit("α\r\n\r\nβ\nγ", "//");
+        assert_eq!(edit, "// α\r\n// \r\n// β\n// γ");
+        assert_eq!(line_edit(&edit, "//"), "α\r\n\r\nβ\nγ");
+    }
+
     #[test]
     fn next_match_skips_selected_occurrences_and_wraps_once() {
         let source = "α β α β α β α";

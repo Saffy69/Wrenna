@@ -498,7 +498,7 @@ impl ForgeShell {
         tab.gutter.invalidate();
         tab.dirty = false;
         tab.saved = Some(snapshot);
-        tab.endings = editor::Endings::detect(&text);
+        tab.endings = tab.endings.after_save(&text);
         tab.body = text;
         if root.is_some() {
             tab.scratch = false;
