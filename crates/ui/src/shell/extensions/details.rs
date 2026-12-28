@@ -254,7 +254,7 @@ impl ForgeShell {
                 "The local package is damaged. Repair or remove it before use.".into()
             } else if let Some(l) = model.listing().filter(|l| !l.compatible()) {
                 format!(
-                    "Installed version requires FORGE {} or newer.",
+                    "Installed version requires Forge {} or newer.",
                     l.metadata.min_forge
                 )
             } else if item.retired {
@@ -297,7 +297,7 @@ impl ForgeShell {
                     paragraph(
                         u,
                         format!(
-                            "v{} requires FORGE {} or newer.",
+                            "v{} requires Forge {} or newer.",
                             next.metadata.version, next.metadata.min_forge
                         ),
                     )
@@ -345,7 +345,7 @@ impl ForgeShell {
             let mut package = detail_group_surface(u).py(u.p(3.));
             for (index, (name, value)) in [
                 ("Version", l.metadata.version.to_string()),
-                ("Requires", format!("FORGE {}+", l.metadata.min_forge)),
+                ("Requires", format!("Forge {}+", l.metadata.min_forge)),
                 ("Download", format!("{:.1} KiB", l.bytes as f64 / 1024.)),
                 ("License", l.metadata.license.clone()),
             ]

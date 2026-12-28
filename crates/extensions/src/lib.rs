@@ -10,7 +10,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("Invalid extension data: {0}.")]
     Invalid(&'static str),
-    #[error("This extension needs a newer version of FORGE.")]
+    #[error("This extension needs a newer version of Forge. Update Wrenna to use it.")]
     Incompatible,
     #[error("The extension is no longer available for this action.")]
     Unavailable,

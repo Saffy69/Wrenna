@@ -58,7 +58,7 @@ fn main() -> Result<()> {
     }
     let options = match cli::parse(env::args_os().skip(1))? {
         cli::Launch::Version => {
-            println!("FORGE {}", env!("CARGO_PKG_VERSION"));
+            println!("Wrenna {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         cli::Launch::Help => {
@@ -153,9 +153,9 @@ fn main() -> Result<()> {
                 window_background: bg_appearance,
                 window_min_size: Some(Size::new(px(820.), px(580.))),
                 titlebar: None,
-                app_id: Some("forge".into()),
+                app_id: Some(env!("CARGO_BIN_NAME").into()),
                 icon: image::load_from_memory(include_bytes!(
-                    "../../../assets/appearance/forge.png"
+                    "../../../assets/appearance/wrenna.png"
                 ))
                 .ok()
                 .map(|icon| Arc::new(icon.into_rgba8())),
@@ -163,7 +163,7 @@ fn main() -> Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("FORGE");
+                window.set_window_title("Wrenna");
                 let view = cx.new(|cx| {
                     let mut shell = ForgeShell::new(
                         Arc::clone(&core_clone),
@@ -207,7 +207,7 @@ fn main() -> Result<()> {
             let window = match open_task.await {
                 Ok(window) => window,
                 Err(err) => {
-                    tracing::error!(error = %err, "Failed to open FORGE desktop window");
+                    tracing::error!(error = %err, "Failed to open Wrenna desktop window");
                     cx.update(|cx| cx.quit());
                     return;
                 }
@@ -221,21 +221,21 @@ fn main() -> Result<()> {
                     .await;
                 let snap = metrics_ref.lock().snapshot();
                 if snap.startup_ms.is_none() {
-                    tracing::error!("FORGE closed before rendering a frame");
+                    tracing::error!("Wrenna closed before rendering a frame");
                     cx.update(|cx| cx.quit());
                     return;
                 }
                 if check_shortcuts
                     && let Err(error) = smoke::shortcuts(window.into(), &core, cx).await
                 {
-                    tracing::error!(%error, "FORGE desktop shortcuts failed");
+                    tracing::error!(%error, "Wrenna desktop shortcuts failed");
                     cx.update(|cx| cx.quit());
                     return;
                 }
                 tracing::info!(
                     startup_ms = ?snap.startup_ms,
                     rss_kib = ?snap.rss_kib,
-                    "FORGE smoke test exiting cleanly"
+                    "Wrenna smoke test exiting cleanly"
                 );
                 window_ready.store(true, Ordering::Release);
                 cx.update(|cx| cx.quit());
@@ -248,7 +248,7 @@ fn main() -> Result<()> {
 
     anyhow::ensure!(
         initialized.load(Ordering::Acquire),
-        "Could not start the FORGE desktop"
+        "Could not start the Wrenna desktop"
     );
     Ok(())
 }
@@ -260,8 +260,8 @@ mod tests {
     #[test]
     fn first_launch_avoids_indexing_launcher_directories() {
         let home = env::temp_dir().join("forge-user");
-        let package = home.join("FORGE");
-        let binary = package.join("forge");
+        let package = home.join("Wrenna");
+        let binary = package.join("wrenna");
         let eligible = |dir: &Path| implicit_project(dir, Some(&home), Some(&binary));
         assert!(!eligible(&home));
         assert!(!eligible(&package));

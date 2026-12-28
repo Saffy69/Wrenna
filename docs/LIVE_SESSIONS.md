@@ -2,7 +2,7 @@
 
 Press **Ctrl 4** for Collaboration and choose **Live sessions**, or press **Ctrl K** and search for **Live sessions**.
 
-FORGE automatically saves session history and attached files on each participant’s device, per project. There’s no cloud chat database. **Only Export creates a `.forge-session` file.** You can quit and reopen a session without exporting it.
+Wrenna automatically saves session history and attached files on each participant’s device, per project. There’s no cloud chat database. **Only Export creates a `.forge-session` file.** You can quit and reopen a session without exporting it.
 
 ## Start or reopen offline
 
@@ -22,7 +22,7 @@ Choose **Copy invite** and share it privately. Protect clipboard history too. An
 
 ## Join
 
-Copy the host’s current invite. In **Join**, enter a **Display name** and choose **Paste invite**. FORGE checks it offline. Review the network and sharing notice before connecting.
+Copy the host’s current invite. In **Join**, enter a **Display name** and choose **Paste invite**. Wrenna checks it offline. Review the network and sharing notice before connecting.
 
 - **Join session** saves the group’s history and files here.
 - **Join & share history** appears if this project already has the session. It sends the entire saved session to the host for merging and sharing with participants, including offline additions. Close the sheet to decline.
@@ -41,7 +41,7 @@ Ending hosting invalidates the invite. Next time, pick one person with the saved
 - **Start thread** or **Open thread** opens a separate draft. Replies stay in one flat thread. **Ctrl R** toggles the panel. Use the heart or thumbs-up to toggle a reaction.
 - Choose **New messages** or **New thread reply** to jump to an incoming message. These markers are local to your connection and clear when you read the latest messages.
 - In either composer, press **Ctrl U** or click the paperclip. Use **Browse…** or enter a full path, then choose **Attach** to copy the file into your draft. **Ctrl Shift U** removes the last attachment. **Enter** sends the copied bytes with or without text. Other project files, drafts and local chats stay private.
-- Received files are already in local history. To extract one, choose **Save as…**, specify a new path and choose **Save**. FORGE never overwrites or opens it. Check the source before opening any file.
+- Received files are already in local history. To extract one, choose **Save as…**, specify a new path and choose **Save**. Wrenna never overwrites or opens it. Check the source before opening any file.
 
 Each message allows 8 KiB of text and four regular files with distinct names, up to 4 MiB each. The whole session, including reactions and meeting invitations, is limited to 10,000 entries and 24 MiB of encoded data. Encoding increases file size.
 
@@ -49,9 +49,9 @@ Each message allows 8 KiB of text and four regular files with distinct names, up
 
 **Local history and exports are plaintext.** Keep both private. Each export is a snapshot.
 
-1. Once offline, choose **Export…** in **Current** or on a selected session in **Saved**. Use **Browse…** or enter a full path, then choose **Export**. FORGE adds `.forge-session` if needed and never replaces a file.
+1. Once offline, choose **Export…** in **Current** or on a selected session in **Saved**. Use **Browse…** or enter a full path, then choose **Export**. Wrenna adds `.forge-session` if needed and never replaces a file.
 2. In the destination project, choose **Live sessions** → **Saved** → **Import…**. Select a trusted `.forge-session` file and confirm **Import & merge**. Import works offline and never runs the contents.
-3. FORGE selects the imported session. Enter a display name to open it offline or host. Matching session IDs merge additions and skip exact duplicates. Invalid, oversized or conflicting data is rejected.
+3. Wrenna selects the imported session. Enter a display name to open it offline or host. Matching session IDs merge additions and skip exact duplicates. Invalid, oversized or conflicting data is rejected.
 
 ## Jitsi meetings
 

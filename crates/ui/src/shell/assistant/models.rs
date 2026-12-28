@@ -160,7 +160,7 @@ impl ForgeShell {
                             info.child(detail(u, models.destination()).text_color(u.text_primary));
                     }
                     if models.source == Source::Launch || cockpit {
-                        info = info.child(detail(u, "For a compatible API, launch FORGE with FORGE_AI_BASE_URL, including the API version. FORGE_AI_MODEL and FORGE_AI_API_KEY are optional. Use HTTPS or loopback HTTP. Keep secrets out of the URL."));
+                        info = info.child(detail(u, "For a compatible API, launch Wrenna with FORGE_AI_BASE_URL, including the API version. FORGE_AI_MODEL and FORGE_AI_API_KEY are optional. Use HTTPS or loopback HTTP. Keep secrets out of the URL."));
                     }
                     info = info.child(detail(u, "Applies to this window across projects until you quit. Changing providers stops any active reply. Files and prior messages are shared only when you choose them."));
                     info = info.child(

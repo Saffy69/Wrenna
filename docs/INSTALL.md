@@ -1,6 +1,6 @@
-# Install FORGE 1.0
+# Install Wrenna 1.0
 
-Choose a package from the [1.0.0 release](https://github.com/Saffy69/forge/releases/tag/v1.0.0). The two **Source code** archives are for building from source. For the desktop app, choose a file starting with `forge-1.0.0-`.
+Choose a package from the [1.0.0 release](https://github.com/Saffy69/forge/releases/tag/v1.0.0). The two **Source code** archives are for building from source. For the desktop app, choose a file starting with `wrenna-1.0.0-`.
 
 | Platform | Find your architecture | Choose |
 | --- | --- | --- |
@@ -15,19 +15,19 @@ Download the matching `.sha256` file alongside the archive. The examples below u
 ### Linux
 
 ```sh
-sha256sum -c forge-1.0.0-linux-x86_64.tar.gz.sha256
+sha256sum -c wrenna-1.0.0-linux-x86_64.tar.gz.sha256
 ```
 
 ### macOS
 
 ```sh
-shasum -a 256 -c forge-1.0.0-macos-arm64.zip.sha256
+shasum -a 256 -c wrenna-1.0.0-macos-arm64.zip.sha256
 ```
 
 ### Windows PowerShell
 
 ```powershell
-$file = 'forge-1.0.0-windows-x86_64.zip'
+$file = 'wrenna-1.0.0-windows-x86_64.zip'
 $expected = ((Get-Content -Raw "$file.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 'OK'
@@ -37,11 +37,11 @@ Expect **OK**. If the check fails, stop and download both files again from the o
 
 ## Open the app
 
-**Linux** — Extract the archive and run `./forge` from inside the extracted directory. Use a 64-bit glibc desktop, X11 or Wayland, and a working Vulkan driver. The x86-64 package builds on Ubuntu 22.04 and ARM64 on Ubuntu 24.04. See `BUILD.txt` for the glibc symbol version and direct library dependencies. If the loader reports an incompatible glibc, [build from source](https://github.com/Saffy69/forge/blob/v1.0.0/CONTRIBUTING.md#build-the-editor) on your distribution.
+**Linux** — Extract the archive and run `./wrenna` from inside the extracted directory. Use a 64-bit glibc desktop, X11 or Wayland, and a working Vulkan driver. The x86-64 package builds on Ubuntu 22.04 and ARM64 on Ubuntu 24.04. See `BUILD.txt` for the glibc symbol version and direct library dependencies. If the loader reports an incompatible glibc, [build from source](https://github.com/Saffy69/forge/blob/v1.0.0/CONTRIBUTING.md#build-the-editor) on your distribution.
 
-**macOS** — Expand the ZIP and open `FORGE.app`. You can move it to Applications. This release uses ad hoc signing and has no Apple Developer ID signature or notarization. Gatekeeper may block it. Follow [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) and your organization’s device policy. Building from source is another option.
+**macOS** — Expand the ZIP and open `Wrenna.app`. You can move it to Applications. This release uses ad hoc signing and has no Apple Developer ID signature or notarization. Gatekeeper may block it. Follow [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) and your organization’s device policy. Building from source is another option.
 
-**Windows** — Use **Extract All**, then open `forge.exe`. This release is unsigned. Windows may display an unknown publisher warning or prevent launch. Leave device protections enabled. If your policy requires signed software, consult your administrator.
+**Windows** — Use **Extract All**, then open `wrenna.exe`. This release is unsigned. Windows may display an unknown publisher warning or prevent launch. Leave device protections enabled. If your policy requires signed software, consult your administrator.
 
 The **README.md** and **docs** folder in the package work offline. The **SHA256SUMS** inside the extracted directory covers the unpacked files. **BUILD.txt** identifies the source commit, compiler, target and Cargo lockfile.
 
@@ -51,15 +51,15 @@ Run one of these commands from the extracted directory. Sierra opens in a separa
 
 | Linux | macOS | Windows PowerShell |
 | --- | --- | --- |
-| `./forge --sierra` | `./FORGE.app/Contents/MacOS/forge --sierra` | `.\forge.exe --sierra` |
+| `./wrenna --sierra` | `./Wrenna.app/Contents/MacOS/wrenna --sierra` | `.\wrenna.exe --sierra` |
 
 For your own project, launch without `--sierra` and choose **Open folder**. To open a specific project or file directly, replace `--sierra` with its path. Quote paths that contain spaces.
 
-Git actions need Git on PATH. Rust and Go formatting use `rustfmt` and `gofmt`. If your shell finds a tool and the desktop launcher cannot, try launching FORGE from that shell. See [Workbench](WORKBENCH.md) for model setup, extension installation, commands and keymaps.
+Git actions need Git on PATH. Rust and Go formatting use `rustfmt` and `gofmt`. If your shell finds a tool and the desktop launcher cannot, try launching Wrenna from that shell. See [Workbench](WORKBENCH.md) for model setup, extension installation, commands and keymaps.
 
 ## Keep your data when upgrading
 
-Save open buffers and quit FORGE before replacing the app. Unpack a new version into a fresh directory. The application stores settings and data outside the package. Back up these locations along with your projects before upgrading.
+Save open buffers and quit Wrenna before replacing the app. Unpack a new version into a fresh directory. Wrenna uses the existing Forge profile for settings, projects and extensions. If you used a FORGE preview, you can keep your profile in place. The executable is now called `wrenna`. Update any launch shortcuts or scripts that called `forge`. Back up these locations along with your projects before upgrading.
 
 | OS | Default configuration | Default local data |
 | --- | --- | --- |

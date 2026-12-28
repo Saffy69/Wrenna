@@ -22,7 +22,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// Only Forge owns the job handle. Closing it also cleans up any remaining
+/// Only Wrenna owns the job handle. Closing it also cleans up any remaining
 /// descendants when a command finishes or the workbench exits.
 pub(super) struct Group(OwnedHandle);
 

@@ -1,4 +1,4 @@
-# FORGE community extensions
+# Forge extensions for Wrenna
 
 A pack is a reviewed JSON file that contributes plain text to the editor. Start with [Rust Field Kit](packages/forge.rust-tools/1.0.0.json), [Markdown Project Notes](packages/forge.markdown-team/1.0.0.json) or [Review Lab](packages/forge.review-lab/1.0.0.json). Browse all available packs in the [catalog](index.json).
 
@@ -6,13 +6,13 @@ A pack is a reviewed JSON file that contributes plain text to the editor. Start 
 - **Templates** start unsaved documents. You choose whether and where to save them.
 - **Prompts** are editable drafts. Review the draft and add only the context you intend to share before sending it.
 
-Installation applies across projects in your local FORGE profile. Disable a pack to hide its contributions while keeping its installed version. Uninstall to remove it. Neither action changes text you already inserted.
+Installation applies across projects in your local Forge profile. Disable a pack to hide its contributions while keeping its installed version. Uninstall to remove it. Neither action changes text you already inserted.
 
 ## How downloads work
 
-Browsing starts with a bundled snapshot or the last valid catalog saved on this device. An explicit refresh downloads [the production index](https://raw.githubusercontent.com/Saffy69/forge/main/extensions/index.json). An install or update retrieves one versioned JSON file from the same GitHub repository. No sign-in is needed. GitHub receives a normal HTTPS request, including the requested path, IP address and FORGE version. The extension client sends no project content, account credentials or analytics.
+Browsing starts with a bundled snapshot or the last valid catalog saved on this device. An explicit refresh downloads [the production index](https://raw.githubusercontent.com/Saffy69/forge/main/extensions/index.json). An install or update retrieves one versioned JSON file from the same GitHub repository. No sign-in is needed. GitHub receives a normal HTTPS request, including the requested path, IP address and Wrenna version. The extension client sends no project content, account credentials or analytics.
 
-FORGE checks the package length, SHA-256, schema, identity, version, compatibility, metadata and list of contributions before saving. The digest protects against a mismatched download. Trust in the catalog itself comes from the repository and HTTPS. Read a pack’s text before using it. Treat suggested code and prompts as material for review.
+Wrenna checks the package length, SHA-256, schema, identity, version, compatibility, metadata and list of contributions before saving. The digest protects against a mismatched download. Trust in the catalog itself comes from the repository and HTTPS. Read a pack’s text before using it. Treat suggested code and prompts as material for review.
 
 Refreshing leaves installed versions pinned. Updates require an explicit choice and keep disabled packs disabled. Failed downloads leave the previous version available offline. If a pack leaves the catalog, an existing installation can still be disabled or removed. The cache and packages live together in `extensions.sqlite` in the app data directory.
 
@@ -71,7 +71,7 @@ The [Rust validator](../crates/extensions/src/manifest.rs) defines the complete 
 | Field | Rule |
 | --- | --- |
 | ID | One dot separating two lowercase ASCII names, at most 64 bytes total. Begin each name with a letter. Digits and single internal hyphens are allowed. Avoid reserved Windows names. |
-| Versions | Use stable `major.minor.patch` versions with no leading zeroes, prerelease or build suffix. Set `min_forge` to the minimum compatible application version. |
+| Versions | Use stable `major.minor.patch` versions with no leading zeroes, prerelease or build suffix. Set `min_forge` to the minimum compatible Forge version. Wrenna 1.0.0 ships with Forge 1.0.0. |
 | Metadata | Up to 64 bytes each for name and author, 240 for description, 32 for category, 2,048 for readme and 768 for changelog. |
 | License | `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause` or `MPL-2.0`. Include any required attribution. |
 | Pack | At most 64 KiB and 1–48 actions. Use a distinct title of up to 80 bytes for each action. |

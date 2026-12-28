@@ -27,12 +27,12 @@ async fn send(window: AnyWindowHandle, chord: &str, cx: &mut AsyncApp) -> Result
 async fn extensions(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<()> {
     let root = window
         .downcast::<Root>()
-        .context("Missing FORGE window root")?;
+        .context("Missing Wrenna window root")?;
     let shell = root
         .update(cx, |root, _, _| {
             root.view().clone().downcast::<ForgeShell>().ok()
         })?
-        .context("Missing FORGE workbench")?;
+        .context("Missing Wrenna workbench")?;
     for (key, id, section) in [
         ("end", "forge.typescript-models", "Overview"),
         ("up", "forge.rust-tools", "Overview"),
@@ -50,7 +50,7 @@ async fn extensions(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<()> {
             Ok(())
         })?;
     }
-    tracing::info!("FORGE extension catalog and detail navigation verified");
+    tracing::info!("Wrenna extension catalog and detail navigation verified");
     Ok(())
 }
 
@@ -116,7 +116,7 @@ pub(super) async fn shortcuts(
         "Could not cancel Quit"
     );
     press(window, "2", cx).await?;
-    tracing::info!("FORGE workspace, palette and terminal shortcuts verified");
-    tracing::info!("FORGE unsaved changes guard verified");
+    tracing::info!("Wrenna workspace, palette and terminal shortcuts verified");
+    tracing::info!("Wrenna unsaved changes guard verified");
     Ok(())
 }

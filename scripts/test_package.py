@@ -34,7 +34,7 @@ def native_header(platform):
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="Forge tests ")
+        temporary = tempfile.TemporaryDirectory(prefix="Wrenna tests ")
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
         self.root = self.base / "release"
@@ -42,7 +42,7 @@ class PackageTests(unittest.TestCase):
 
     def test_round_trip_and_modes(self):
         for suffix, exe in [
-            (".tar.gz", "forge"), (".zip", package.MAC_EXECUTABLE), (".zip", "forge.exe"),
+            (".tar.gz", "wrenna"), (".zip", package.MAC_EXECUTABLE), (".zip", "wrenna.exe"),
         ]:
             with self.subTest(exe=exe):
                 binary = self.root / exe
@@ -64,22 +64,22 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(sha256(archive), sha256(repeated))
 
     def test_bad_archive_and_payload_checksums(self):
-        (self.root / "forge").write_bytes(b"good")
+        (self.root / "wrenna").write_bytes(b"good")
         path = self.base / "archive.zip"
-        make_archive(path, self.root, "forge", {"forge"}, self.base / "ok")
+        make_archive(path, self.root, "wrenna", {"wrenna"}, self.base / "ok")
         path.write_bytes(b"corrupt")
         dest = self.base / "bad"
         with self.assertRaisesRegex(ValueError, "Archive checksum"):
-            extract_verified(path, self.root, "forge", {"forge"}, dest)
+            extract_verified(path, self.root, "wrenna", {"wrenna"}, dest)
         self.assertFalse(dest.exists())
         # Recomputing the outer digest cannot hide a changed file.
-        (self.root / "forge").write_bytes(b"oops")
+        (self.root / "wrenna").write_bytes(b"oops")
         altered = self.base / "altered.zip"
-        write_archive(altered, self.root, "forge", {"forge", "SHA256SUMS"})
+        write_archive(altered, self.root, "wrenna", {"wrenna", "SHA256SUMS"})
         sidecar = self.base / "altered.zip.sha256"
         sidecar.write_bytes(checksums(self.base, [altered.name]))
         with self.assertRaisesRegex(ValueError, "payload checksum"):
-            extract_verified(altered, self.root, "forge", {"forge"}, dest)
+            extract_verified(altered, self.root, "wrenna", {"wrenna"}, dest)
 
     def test_rejects_path_escape_and_links(self):
         path = self.base / "archive.zip"
@@ -90,17 +90,17 @@ class PackageTests(unittest.TestCase):
             archive.writestr(info, b"bad")
         (self.base / "archive.zip.sha256").write_bytes(checksums(self.base, [path.name]))
         with self.assertRaisesRegex(ValueError, "Unexpected"):
-            extract_verified(path, self.root, "forge", {"forge"}, self.base / "zip")
+            extract_verified(path, self.root, "wrenna", {"wrenna"}, self.base / "zip")
         self.assertFalse((self.base / "outside").exists())
         path = self.base / "archive.tar.gz"
         with tarfile.open(path, "x:gz") as archive:
-            info = tarfile.TarInfo("release/forge")
+            info = tarfile.TarInfo("release/wrenna")
             info.type = tarfile.SYMTYPE
             info.linkname = "../outside"
             archive.addfile(info)
         (self.base / "archive.tar.gz.sha256").write_bytes(checksums(self.base, [path.name]))
         with self.assertRaisesRegex(ValueError, "regular file"):
-            extract_verified(path, self.root, "forge", {"forge"}, self.base / "tar")
+            extract_verified(path, self.root, "wrenna", {"wrenna"}, self.base / "tar")
 
     def test_native_headers(self):
         for platform in package.TARGETS.values():
@@ -118,14 +118,18 @@ class PackageTests(unittest.TestCase):
         self.assertFalse(package.matches_target(obj, "linux-x86_64"))
 
     def test_mac_layout_without_calling_native_tools(self):
-        binary = self.base / "forge"
+        binary = self.base / "wrenna"
         binary.write_bytes(b"desktop")
         with patch.object(package, "run_text") as command:
             package.mac_bundle(self.root, binary, "1.2.3")
-        contents = self.root / "FORGE.app/Contents"
+        contents = self.root / "Wrenna.app/Contents"
         info = plistlib.loads((contents / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "io.github.saffy69.wrenna")
+        self.assertEqual(info["CFBundleName"], "Wrenna")
+        self.assertEqual(info["CFBundleDisplayName"], "Wrenna")
+        self.assertEqual(info["CFBundleExecutable"], "wrenna")
         self.assertEqual(info["CFBundleVersion"], "1.2.3")
-        self.assertEqual(info["CFBundleIconFile"], "FORGE.icns")
+        self.assertEqual(info["CFBundleIconFile"], "Wrenna.icns")
         self.assertEqual((contents / "MacOS" / info["CFBundleExecutable"]).read_bytes(), b"desktop")
         self.assertEqual([c.args[0] for c in command.call_args_list], [
             *(["sips"] * 10), "iconutil", "codesign", "codesign",
@@ -144,7 +148,7 @@ class PackageTests(unittest.TestCase):
         self.assertTrue(package.private_path(b"/build/home/.cargo/registry\0/home/person/project"))
 
     def test_missing_embedded_asset(self):
-        binary = self.base / "forge"
+        binary = self.base / "wrenna"
         binary.write_bytes(native_header("linux-x86_64"))
         with patch.object(package, "embedded_files", return_value=[package.BRAND]):
             with self.assertRaisesRegex(ValueError, "Missing embedded resource assets[/\\\\]appearance"):
@@ -199,11 +203,11 @@ class PackageTests(unittest.TestCase):
         )
         source = native_header(platform) + package.BRAND.read_bytes()
         args.binary.write_bytes(source)
-        executable = "forge"
+        executable = "wrenna"
         if platform.startswith("macos"):
             executable = package.MAC_EXECUTABLE
         elif platform.startswith("windows"):
-            executable = "forge.exe"
+            executable = "wrenna.exe"
         expected = source + b"signed" if platform.startswith("macos") else source
 
         def run_text(program, *params):
@@ -218,7 +222,7 @@ class PackageTests(unittest.TestCase):
                 contents = params[-1] / "Contents"
                 (contents / "_CodeSignature").mkdir()
                 (contents / "_CodeSignature/CodeResources").write_bytes(b"resources")
-                (contents / "MacOS/forge").write_bytes(expected)
+                (contents / "MacOS/wrenna").write_bytes(expected)
             return "test"
 
         def licenses(root, out, host, version):
@@ -263,7 +267,7 @@ class PackageTests(unittest.TestCase):
             package.package(args)
             runner.assert_called_once()
             self.assertEqual(args.binary.read_bytes(), source)
-            [folder] = args.extract_dir.glob(f"forge-*-{platform}")
+            [folder] = args.extract_dir.glob(f"wrenna-*-{platform}")
             self.assertEqual((folder / executable).read_bytes(), expected)
             [sidecar] = args.output_dir.glob("*.sha256")
             self.assertEqual(sidecar.read_bytes(), checksums(args.output_dir, [sidecar.stem]))

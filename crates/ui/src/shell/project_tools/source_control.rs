@@ -448,7 +448,7 @@ impl ForgeShell {
                         "Restore {} from the index? This replaces the unstaged changes on disk and keeps the index intact.",
                         review.path
                     );
-                    let recovery = "FORGE saves the previous file in your profile’s recovery folder. The notification includes the backup path.";
+                    let recovery = "Wrenna saves the previous file in your profile’s recovery folder. The notification includes the backup path.";
                     panel = panel.child(note(prompt)).child(note(recovery.into()));
                     action = Some("Restore working copy");
                 }

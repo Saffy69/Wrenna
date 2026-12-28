@@ -175,7 +175,7 @@ impl Ui {
     }
     pub fn icon(&self, name: &str, size: f32) -> gpui::Svg {
         let tint = match name {
-            "forge" => self.text_primary,
+            "wrenna" => self.text_primary,
             "success" => self.status_success,
             "warning" => self.status_warning,
             "error" => self.status_error,

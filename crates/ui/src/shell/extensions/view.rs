@@ -56,7 +56,7 @@ fn item_height(u: &Ui) -> f32 {
 }
 
 /// Only compiled artwork is supported. Names and categories in a catalog are
-/// display data, and new entries use the neutral icon until one ships in FORGE.
+/// display data, and new entries use the neutral icon until one ships in Wrenna.
 pub(super) fn identity(id: &str) -> (&'static str, u32, u32) {
     match id {
         "forge.css-layout" => ("forge.css-layout.png", 0xaf9ef2, 0x633eaa),
@@ -86,7 +86,7 @@ pub(super) fn material(u: &Ui, tint: Hsla, amount: f32) -> gpui::Background {
     )
 }
 
-/// The thumb moves using the same reversible spring as FORGE's settings.
+/// The thumb moves using the same reversible spring as Wrenna's settings.
 fn segment_thumb(
     u: &Ui,
     id: &'static str,
@@ -274,7 +274,7 @@ impl ForgeShell {
                     .justify_center()
                     .aria_label("Command palette")
                     .tooltip(u.hint("Command palette  ·  Ctrl K"))
-                    .child(u.icon("forge", 30.)),
+                    .child(u.icon("wrenna", 30.)),
             )
             .child(div().h(u.p(if compact { 9. } else { 29. })).flex_none());
         for (icon, label, view, command) in chrome::NAV {

@@ -90,7 +90,7 @@ def collect(incoming, dest, tag, revision):
     lock = "Cargo.lock SHA-256  " + sha256(ROOT / "Cargo.lock")
     selected = {}
     for directory in incoming.iterdir():
-        match = re.fullmatch(r"forge-([a-z0-9_-]+)-test-([1-9][0-9]*)", directory.name)
+        match = re.fullmatch(r"wrenna-([a-z0-9_-]+)-test-([1-9][0-9]*)", directory.name)
         if not match or match[1] not in TARGETS.values() or directory.is_symlink() or not directory.is_dir():
             raise ValueError(f"Unexpected artifact {directory.name}")
         # Actions can retain successful jobs from a previous attempt of the same run.
@@ -103,7 +103,7 @@ def collect(incoming, dest, tag, revision):
         if platform not in selected:
             raise ValueError(f"Missing package for {platform}")
         folder = selected[platform][1]
-        stem = f"forge-{version}-{platform}"
+        stem = f"wrenna-{version}-{platform}"
         archive = folder / (stem + (".tar.gz" if platform.startswith("linux-") else ".zip"))
         sidecar = folder / (archive.name + ".sha256")
         if set(folder.iterdir()) != {archive, sidecar} or not all(
@@ -115,7 +115,7 @@ def collect(incoming, dest, tag, revision):
         details = verify_payload(archive, stem, platform)
         if (
             len(details) < 6
-            or details[:3] != [f"FORGE {version}", f"Target {triple}", f"Commit {revision}"]
+            or details[:3] != [f"Wrenna {version}", f"Target {triple}", f"Commit {revision}"]
             or not details[3].startswith(f"rustc {toolchain} ")
             or not details[4].startswith(f"cargo {toolchain} ")
             or details[5] != lock

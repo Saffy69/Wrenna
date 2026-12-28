@@ -1236,7 +1236,7 @@ impl ForgeShell {
                     .items_center()
                     .justify_center()
                     .gap(u.p(14.))
-                    .child(u.icon("forge", 52.))
+                    .child(u.icon("wrenna", 52.))
                     .child(u.title(ws.name()))
                     .child(u.sub("Select a file in Projects"))
                     .child(

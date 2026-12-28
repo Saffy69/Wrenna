@@ -136,7 +136,7 @@ impl Provider {
 
     fn client(&self) -> Result<Client> {
         let mut builder = Client::builder()
-            .user_agent(concat!("FORGE/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Wrenna/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))

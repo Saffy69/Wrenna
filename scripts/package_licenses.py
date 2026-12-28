@@ -183,7 +183,7 @@ def write_licenses(root, out, target, version):
     if not notices:
         raise ValueError("Empty dependency notice set")
     with (out / "Crates.txt").open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(f"FORGE {version} normal and build dependencies for {target}\n\n")
+        stream.write(f"Wrenna {version} normal and build dependencies for {target}\n\n")
         stream.write("\n\n".join(crates) + "\n")
     with (out / "Notices.txt").open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("License texts and notices grouped by content. See Crates.txt for sources.\n")

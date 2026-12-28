@@ -28,7 +28,7 @@ impl Source {
             Self::Launch => Configured::from_env()
                 .map_err(|error| error.to_string())?
                 .map(Some)
-                .ok_or_else(|| "Set FORGE_AI_BASE_URL before launching FORGE, then choose Compatible API again.".to_string()),
+                .ok_or_else(|| "Set FORGE_AI_BASE_URL before launching Wrenna, then choose Compatible API again.".to_string()),
         }
     }
 }

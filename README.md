@@ -1,15 +1,15 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/appearance/forge-dark.png">
-    <img src="assets/appearance/forge.png" alt="" width="86">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/appearance/wrenna-dark.png">
+    <img src="assets/appearance/wrenna.png" alt="" width="86">
   </picture>
 </p>
 
-<h1 align="center">FORGE</h1>
+<h1 align="center">Wrenna</h1>
 
 <p align="center">
   <strong>Write the code. See the diff. Keep the conversation.</strong><br>
-  A native Rust editor for Linux, macOS and Windows. Open a folder and get to work without signing in.
+  A native code editor for Linux, macOS and Windows, powered by Forge. Open a folder and start working without signing in.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/editor-charcoal.png">
-  <img width="100%" alt="FORGE editing Rust in Sierra, with the Alpine Loop elevation profile and all 12 tests passing in the terminal" src="docs/screenshots/editor-ivory.png">
+  <img width="100%" alt="Wrenna editing Rust in Sierra, with the Alpine Loop elevation profile and all 12 tests passing in the terminal" src="docs/screenshots/editor-ivory.png">
 </picture>
 
 <p align="center">
@@ -43,15 +43,15 @@
 
 Choose your operating system and processor. The app, example projects and offline guides are in the archive.
 
-| FORGE 1.0.0 | Intel or AMD x86-64 | ARM64 |
+| Wrenna 1.0.0 | Intel or AMD x86-64 | ARM64 |
 | --- | --- | --- |
-| **macOS** | [Intel · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-macos-x86_64.zip) | [Apple silicon · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-macos-arm64.zip) |
-| **Windows** | [x64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-windows-x86_64.zip) | [ARM64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-windows-arm64.zip) |
-| **Linux** | [x86-64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-linux-x86_64.tar.gz) | [ARM64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/forge-1.0.0-linux-arm64.tar.gz) |
+| **macOS** | [Intel · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-macos-x86_64.zip) | [Apple silicon · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-macos-arm64.zip) |
+| **Windows** | [x64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-windows-x86_64.zip) | [ARM64 · ZIP](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-windows-arm64.zip) |
+| **Linux** | [x86-64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-linux-x86_64.tar.gz) | [ARM64 · tar.gz](https://github.com/Saffy69/forge/releases/download/v1.0.0/wrenna-1.0.0-linux-arm64.tar.gz) |
 
 [Installation and verification](docs/INSTALL.md) · [SHA-256 checksums](https://github.com/Saffy69/forge/releases/download/v1.0.0/SHA256SUMS) · [Release notes](https://github.com/Saffy69/forge/releases/tag/v1.0.0)
 
-Extract the archive and open **FORGE.app**, **forge.exe** or **forge**. Linux needs a glibc desktop, X11 or Wayland and Vulkan. The macOS app has an ad hoc signature without Developer ID signing or notarization. The Windows executable is unsigned. Your OS may warn or block launch.
+Extract the archive and open **Wrenna.app**, **wrenna.exe** or **wrenna**. Linux needs a glibc desktop, X11 or Wayland and Vulkan. The macOS app has an ad hoc signature without Developer ID signing or notarization. The Windows executable is unsigned. Your OS may warn or block launch.
 
 ## Try Sierra
 
@@ -59,7 +59,7 @@ Start with your own folder or launch the example from the extracted directory. S
 
 | Linux | macOS | Windows PowerShell |
 | --- | --- | --- |
-| `./forge --sierra` | `./FORGE.app/Contents/MacOS/forge --sierra` | `.\forge.exe --sierra` |
+| `./wrenna --sierra` | `./Wrenna.app/Contents/MacOS/wrenna --sierra` | `.\wrenna.exe --sierra` |
 
 1. Open `sierra.json` and rename **Alpine Loop**. Watch the route card update as you type.
 2. Open `src/trails.rs` and jump to `walking_time` with the symbol picker. With Rust 1.85 or newer installed, run `cargo test --quiet` in **Terminal**.
@@ -87,7 +87,7 @@ Open the palette and choose **Use VS Code** or **Use Vim**. The Vim preset inclu
 
 Start with `/files`, `/outline` or `/changes` offline. For model responses, connect Ollama or an OpenAI-compatible endpoint. Choose which open buffers to attach, check the destination and prompt, then confirm the request. You can stop a streamed response.
 
-A suggested edit arrives as a diff. Apply it to the open buffer, inspect the result and save when ready. FORGE leaves shell commands to you. [Set up a model and review your first edit](docs/WORKBENCH.md#assistant-and-models).
+A suggested edit arrives as a diff. Apply it to the open buffer, inspect the result and save when ready. Wrenna leaves shell commands to you. [Set up a model and review your first edit](docs/WORKBENCH.md#assistant-and-models).
 
 | Review a proposed edit | Discuss the design |
 | --- | --- |
@@ -101,19 +101,19 @@ Keep notes offline or host a **Live Session** over a LAN or the internet. Share 
 
 ## Community extensions
 
-The FORGE catalog lives [right here on GitHub](extensions). Eight packs bring **21 snippets, 9 file templates and 12 Assistant prompts** to the first release. Browse offline, refresh from GitHub when you choose and install only the packs you want.
+The Forge extension catalog lives [right here on GitHub](extensions). Eight packs bring **21 snippets, 9 file templates and 12 Assistant prompts** to the first release. Browse offline, refresh from GitHub when you choose and install only the packs you want.
 
-[![FORGE Extensions showing the eight available packs, CSS Layout Studio and its GitHub links](docs/screenshots/extensions.png)](docs/screenshots/extensions.png)
+[![Wrenna Extensions showing the eight available packs, CSS Layout Studio and its GitHub links](docs/screenshots/extensions.png)](docs/screenshots/extensions.png)
 
 **Try a snippet.** Open **Extensions** with `Ctrl 6` or `⌘ 6`, select [Rust Field Kit](extensions/packages/forge.rust-tools/1.0.0.json) and confirm **Install**. In a Rust file, type `rsfreq`, press `Ctrl Space` and accept the completion. [See everything in the pack](docs/screenshots/rust-field-kit.png).
 
-FORGE downloads a versioned JSON file from this repository and checks its size, SHA-256, format and compatibility. Installed packs work offline. Updates require confirmation. Packs contribute text only, so they cannot run background services or launch scripts. VS Code extensions use a different runtime.
+Wrenna downloads a versioned JSON file from this repository and checks its size, SHA-256, format and compatibility. Installed packs work offline. Updates require confirmation. Packs contribute text only, so they cannot run background services or launch scripts. VS Code extensions use a different runtime.
 
 [Suggest a pack or a change](https://github.com/Saffy69/forge/issues/new?template=extension.yml) · [Publish through a pull request](extensions/README.md#contribute-a-pack) · [Browse the catalog](extensions/index.json)
 
 ## Build and contribute
 
-FORGE is written in Rust with GPUI. Install [rustup](https://rustup.rs/) and the [native dependencies for your platform](CONTRIBUTING.md#build-the-editor), then run the desktop app.
+Wrenna is the desktop editor. Forge is the Rust system behind it, including project storage, extensions and Live Sessions. The interface uses GPUI. Install [rustup](https://rustup.rs/) and the [native dependencies for your platform](CONTRIBUTING.md#build-the-editor), then run the desktop app.
 
 ```sh
 git clone https://github.com/Saffy69/forge.git

@@ -3,17 +3,17 @@ use anyhow::{Context, Result, ensure};
 use std::{ffi::OsString, path::PathBuf};
 
 pub const HELP: &str = concat!(
-    "FORGE ",
+    "Wrenna ",
     env!("CARGO_PKG_VERSION"),
     " · Native code editor\n\n",
-    "Usage: forge [FOLDER | FILE]\n",
-    "       forge --sierra\n\n",
+    "Usage: wrenna [FOLDER | FILE]\n",
+    "       wrenna --sierra\n\n",
     "  FOLDER        Open a project (use . for the current directory)\n",
     "  FILE          Open a file in its containing folder\n",
     "  --sierra      Open the editable sample in its separate profile\n",
     "  -h, --help    Show this help\n",
     "  -V, --version Print the version\n\n",
-    "Without a path, FORGE restores your last project. Use -- before paths starting with -.\n"
+    "Without a path, Wrenna restores your last project. Use -- before paths starting with -.\n"
 );
 
 #[derive(Debug, PartialEq)]
@@ -46,7 +46,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch> {
             #[cfg(target_os = "macos")]
             Some(value) if value.starts_with("-psn_") => {}
             Some(value) if value.starts_with('-') => {
-                anyhow::bail!("Unknown option {value}. Try forge --help.")
+                anyhow::bail!("Unknown option {value}. Try wrenna --help.")
             }
             _ => {
                 ensure!(!arg.is_empty(), "Provide a file or folder path");

@@ -18,7 +18,7 @@ from package_licenses import ASSET_LICENSES, write_licenses
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BRAND = ROOT / "assets/appearance/forge.png"
+BRAND = ROOT / "assets/appearance/wrenna.png"
 TARGETS = {
     "x86_64-unknown-linux-gnu": "linux-x86_64",
     "aarch64-unknown-linux-gnu": "linux-arm64",
@@ -27,11 +27,11 @@ TARGETS = {
     "x86_64-pc-windows-msvc": "windows-x86_64",
     "aarch64-pc-windows-msvc": "windows-arm64",
 }
-MAC_EXECUTABLE = "FORGE.app/Contents/MacOS/forge"
+MAC_EXECUTABLE = "Wrenna.app/Contents/MacOS/wrenna"
 MAC_RESOURCES = {
-    "FORGE.app/Contents/Info.plist",
-    "FORGE.app/Contents/Resources/FORGE.icns",
-    "FORGE.app/Contents/_CodeSignature/CodeResources",
+    "Wrenna.app/Contents/Info.plist",
+    "Wrenna.app/Contents/Resources/Wrenna.icns",
+    "Wrenna.app/Contents/_CodeSignature/CodeResources",
 }
 GUIDES = {"LICENSE", "docs/INSTALL.md", "docs/LIVE_SESSIONS.md", "docs/WORKBENCH.md"}
 LICENSES = {
@@ -130,18 +130,18 @@ def check_binary(binary, platform):
 
 
 def mac_bundle(root, binary, version):
-    app = root / "FORGE.app"
+    app = root / "Wrenna.app"
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
     shutil.copyfile(binary, root / MAC_EXECUTABLE)
     (root / MAC_EXECUTABLE).chmod(0o755)
     info = {
-        "CFBundleIdentifier": "dev.forge.ide",
-        "CFBundleName": "FORGE",
-        "CFBundleDisplayName": "FORGE",
-        "CFBundleExecutable": "forge",
-        "CFBundleIconFile": "FORGE.icns",
+        "CFBundleIdentifier": "io.github.saffy69.wrenna",
+        "CFBundleName": "Wrenna",
+        "CFBundleDisplayName": "Wrenna",
+        "CFBundleExecutable": "wrenna",
+        "CFBundleIconFile": "Wrenna.icns",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version,
@@ -151,21 +151,21 @@ def mac_bundle(root, binary, version):
         "NSLocalNetworkUsageDescription": "Connect with teammates on your network in Live Sessions.",
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    icons = root.parent / "FORGE.iconset"
+    icons = root.parent / "Wrenna.iconset"
     icons.mkdir()
     for size in (16, 32, 128, 256, 512):
         for scale, suffix in ((1, ""), (2, "@2x")):
             pixels = str(size * scale)
             name = icons / f"icon_{size}x{size}{suffix}.png"
             run_text("sips", "-z", pixels, pixels, BRAND, "--out", name)
-    run_text("iconutil", "-c", "icns", icons, "-o", contents / "Resources/FORGE.icns")
+    run_text("iconutil", "-c", "icns", icons, "-o", contents / "Resources/Wrenna.icns")
     # Ad hoc only. Sign the staged copy and verify the bundle again after extraction.
     run_text("codesign", "--force", "--sign", "-", "--timestamp=none", app)
     run_text("codesign", "--verify", "--strict", app)
 
 
 def build_details(version, revision, target, binary):
-    lines = [f"FORGE {version}", f"Target {target}"]
+    lines = [f"Wrenna {version}", f"Target {target}"]
     if revision:
         lines.append(f"Commit {revision}")
     lines += [
@@ -187,7 +187,7 @@ def build_details(version, revision, target, binary):
 
 def package_layout(platform):
     system = platform.split("-")[0]
-    executable = {"linux": "forge", "macos": MAC_EXECUTABLE, "windows": "forge.exe"}[system]
+    executable = {"linux": "wrenna", "macos": MAC_EXECUTABLE, "windows": "wrenna.exe"}[system]
     files = GUIDES | {executable, "README.md", "BUILD.txt"} | {f"licenses/{name}" for name in LICENSES}
     if system == "macos":
         files |= MAC_RESOURCES
@@ -212,18 +212,18 @@ def stage(root, binary, target, version, revision):
 
     details = build_details(version, revision, target, root / executable)
     (root / "BUILD.txt").write_text(details, encoding="utf-8", newline="\n")
-    launch = {"linux": "./forge", "windows": r".\forge.exe", "macos": "./" + MAC_EXECUTABLE}[system]
-    readme = f"""# FORGE {version} · {platform}
+    launch = {"linux": "./wrenna", "windows": r".\wrenna.exe", "macos": "./" + MAC_EXECUTABLE}[system]
+    readme = f"""# Wrenna {version} · {platform}
 
-From the extracted folder, run `{launch}` to open FORGE. Press **F1** for shortcuts.
-Run `{launch} --sierra` to try a private copy of the example. FORGE keeps your edits.
+From the extracted folder, run `{launch}` to open Wrenna. Press **F1** for shortcuts.
+Run `{launch} --sierra` to try a private copy of the example. Wrenna keeps your edits.
 
 See [installation and upgrades](docs/INSTALL.md) for platform requirements and backup locations.
 The [workbench guide](docs/WORKBENCH.md) covers projects and tools.
 Read [Live Sessions](docs/LIVE_SESSIONS.md) before sharing history or files with others.
 Local history and exports are stored in plain text.
 
-See [build details](BUILD.txt), the [FORGE license](LICENSE), [extension artwork](licenses/Extension-art.txt),
+See [build details](BUILD.txt), the [Wrenna license](LICENSE), [extension artwork](licenses/Extension-art.txt),
 [dependencies](licenses/Crates.txt), [notices](licenses/Notices.txt) and [declared licenses](licenses/Declared-only.txt).
 SHA256SUMS covers the files in this folder.
 """
@@ -242,9 +242,9 @@ def package(args):
     if args.revision and not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         raise ValueError("Expected a full Git commit SHA")
     platform = TARGETS[target]
-    binary = args.binary or ROOT / "target/release" / ("forge.exe" if "windows" in target else "forge")
+    binary = args.binary or ROOT / "target/release" / ("wrenna.exe" if "windows" in target else "wrenna")
     binary = binary.resolve(strict=True)
-    name = f"forge-{version}-{platform}"
+    name = f"wrenna-{version}-{platform}"
     filename = name + (".tar.gz" if "linux" in target else ".zip")
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -256,14 +256,14 @@ def package(args):
 
     with (
         tempfile.TemporaryDirectory(dir=out) as build,
-        tempfile.TemporaryDirectory(dir=extract, prefix="Forge check ") as clean,
+        tempfile.TemporaryDirectory(dir=extract, prefix="Wrenna check ") as clean,
     ):
         root, archive = Path(build) / name, Path(build) / filename
         unpacked = Path(clean) / name
         executable, files = stage(root, binary, target, version, args.revision)
         sidecar = make_archive(archive, root, executable, files, unpacked)
         if "apple" in target:
-            run_text("codesign", "--verify", "--strict", unpacked / "FORGE.app")
+            run_text("codesign", "--verify", "--strict", unpacked / "Wrenna.app")
         elif sha256(binary) != sha256(unpacked / executable):
             raise ValueError("Extracted executable differs from the native build")
         if not os.access(unpacked / executable, os.X_OK):
@@ -281,7 +281,7 @@ def package(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, help="Native executable (default target/release/forge[.exe])")
+    parser.add_argument("--binary", type=Path, help="Native executable (default target/release/wrenna[.exe])")
     parser.add_argument("--revision", default=os.getenv("GITHUB_SHA"), help="Full Git SHA (default GITHUB_SHA)")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "target/packages", help="Archive and checksum folder")
     parser.add_argument("--extract-dir", type=Path, help="Keep the verified folder below this directory")

@@ -1,4 +1,4 @@
-//! Native GPUI design system and application shell for FORGE.
+//! Native GPUI design system and application shell for Wrenna.
 
 pub mod sample;
 pub mod shell;

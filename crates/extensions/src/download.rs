@@ -127,7 +127,7 @@ fn client() -> Result<Client> {
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(7))
         .timeout(TIMEOUT)
-        .user_agent(concat!("FORGE/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Wrenna/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(network)
 }

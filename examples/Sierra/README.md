@@ -4,7 +4,7 @@ A pocket trail guide for the Sierra Nevada.
 
 ## Trail guide
 
-Open sierra.json in Forge to edit the route cards. The preview updates as you type. Use the arrows under the elevation chart to explore all three routes. Switch between Ivory and Charcoal to see the lake at sunrise and after dark.
+Open sierra.json in Wrenna to edit the route cards. The preview updates as you type. Use the arrows under the elevation chart to explore all three routes. Switch between Ivory and Charcoal to see the lake at sunrise and after dark.
 
 ## Walking time
 

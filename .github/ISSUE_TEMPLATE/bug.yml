@@ -1,5 +1,5 @@
 name: Report a bug
-description: Tell us where FORGE got in the way.
+description: Tell us where Wrenna got in the way.
 title: "[Bug] "
 body:
   - type: markdown
@@ -9,7 +9,7 @@ body:
   - type: input
     id: environment
     attributes:
-      label: FORGE version, OS and CPU
+      label: Wrenna version, OS and CPU
       description: On Linux, include your display server if you know it.
     validations:
       required: true

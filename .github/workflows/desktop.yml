@@ -107,13 +107,13 @@ jobs:
         run: python scripts/checked.py cargo clippy --release --workspace --locked --all-targets -- -D warnings
       - name: Check startup, storage and restart on X11
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux'"
-        run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/forge
+        run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/wrenna
       - name: Check startup, storage and restart on macOS
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS'"
-        run: python scripts/checked.py python scripts/smoke.py target/release/forge
+        run: python scripts/checked.py python scripts/smoke.py target/release/wrenna
       - name: Check startup, storage and restart on Windows
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows'"
-        run: python scripts/checked.py python scripts/smoke.py target/release/forge.exe
+        run: python scripts/checked.py python scripts/smoke.py target/release/wrenna.exe
       - name: Package and test the extracted desktop on X11
         if: success() && runner.os == 'Linux'
         run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python -B scripts/package.py --smoke
@@ -134,7 +134,7 @@ jobs:
           folder = Path("target/packages")
           target = os.environ["PACKAGE_TARGET"]
           extension = "tar.gz" if target.startswith("linux-") else "zip"
-          [archive] = folder.glob(f"forge-*-{target}.{extension}")
+          [archive] = folder.glob(f"wrenna-*-{target}.{extension}")
           sidecar = folder / (archive.name + ".sha256")
           if set(folder.iterdir()) != {archive, sidecar}:
               raise ValueError("Expected one native archive and its checksum")
@@ -144,8 +144,8 @@ jobs:
       - name: Save the verified desktop test package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: forge-${{ matrix.target }}-test-${{ github.run_attempt }}
-          path: target/packages/forge-*-${{ matrix.target }}.*
+          name: wrenna-${{ matrix.target }}-test-${{ github.run_attempt }}
+          path: target/packages/wrenna-*-${{ matrix.target }}.*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -167,7 +167,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'forge-*-test-*' --dir incoming
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'wrenna-*-test-*' --dir incoming
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           python3 -B scripts/checked.py python3 -B scripts/release_assets.py incoming release "v$version" "$GITHUB_SHA"
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"

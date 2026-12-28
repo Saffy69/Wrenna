@@ -20,7 +20,7 @@ def open_window(binary, project, profile, *args, shortcuts=False):
             "FORGE_SMOKE_DIR": str(profile),
             "FORGE_SMOKE_KEYS": "1" if shortcuts else "0",
             "RUST_BACKTRACE": "1",
-            "RUST_LOG": "warn,forge=info",
+            "RUST_LOG": "warn,forge=info,wrenna=info",
         },
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -31,15 +31,15 @@ def open_window(binary, project, profile, *args, shortcuts=False):
         timeout=60,
     )
     log = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
-    required = ["FORGE first frame recorded", "FORGE smoke test exiting cleanly"]
+    required = ["Wrenna first frame recorded", "Wrenna smoke test exiting cleanly"]
     if shortcuts:
-        required.append("FORGE workspace, palette and terminal shortcuts verified")
-        required.append("FORGE extension catalog and detail navigation verified")
-        required.append("FORGE unsaved changes guard verified")
+        required.append("Wrenna workspace, palette and terminal shortcuts verified")
+        required.append("Wrenna extension catalog and detail navigation verified")
+        required.append("Wrenna unsaved changes guard verified")
     if (
         result.returncode
         or not all(marker in log for marker in required)
-        or re.search(r"panicked at|ERROR .*forge_|Could not register bundled", log)
+        or re.search(r"panicked at|ERROR .*(?:forge_|wrenna)|Could not register bundled", log)
     ):
         raise RuntimeError(f"Desktop startup failed ({result.returncode})\n{log[-4000:]}")
     timing = re.search(r"startup_ms=([0-9.]+)", log)
@@ -80,7 +80,18 @@ def check_explorer_details(binary, version):
     major, minor, patch = map(int, version.split("."))
     if signature != 0xFEEF04BD or numbers != [major << 16 | minor, patch << 16] * 2:
         raise RuntimeError(f"Windows version resource does not match {version}")
-    print("Verified Windows icon and Explorer version", version)
+    for field, expected in {
+        "ProductName": "Wrenna",
+        "FileDescription": "Wrenna code editor",
+        "OriginalFilename": "wrenna.exe",
+        "InternalName": "wrenna",
+    }.items():
+        key = rf"\StringFileInfo\040904b0\{field}"
+        if not api.VerQueryValueW(info, key, ctypes.byref(start), ctypes.byref(length)):
+            raise RuntimeError(f"Missing Windows metadata for {field}")
+        if ctypes.wstring_at(start) != expected:
+            raise RuntimeError(f"Incorrect Windows metadata for {field}")
+    print("Verified Windows icon, application name and Explorer version", version)
 
 
 def smoke(binary):
@@ -89,9 +100,12 @@ def smoke(binary):
     if os.name == "nt":
         check_explorer_details(binary, version)
     reported = subprocess.check_output([binary, "--version"], timeout=15, text=True).strip()
-    if reported != f"FORGE {version}":
-        raise RuntimeError(f"Expected FORGE {version}, got {reported!r}")
-    with tempfile.TemporaryDirectory(prefix="Forge checks ") as tmp:
+    if reported != f"Wrenna {version}":
+        raise RuntimeError(f"Expected Wrenna {version}, got {reported!r}")
+    help_text = subprocess.check_output([binary, "--help"], timeout=15, text=True)
+    if f"Wrenna {version}" not in help_text or "Usage: wrenna " not in help_text:
+        raise RuntimeError("The command-line help does not match the Wrenna executable")
+    with tempfile.TemporaryDirectory(prefix="Wrenna checks ") as tmp:
         root = Path(tmp).resolve()
         profile, project = root / "profile", root / "test project"
         project.mkdir()

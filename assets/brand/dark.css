@@ -1,0 +1,8 @@
+#porcelain stop:first-child { stop-color: #434854; }
+#porcelain stop:nth-child(2) { stop-color: #272b35; }
+#porcelain stop:last-child { stop-color: #171a22; }
+#ink stop:first-child { stop-color: #ffffff; }
+#ink stop:nth-child(2) { stop-color: #f5f2e9; }
+#ink stop:last-child { stop-color: #c8ccd6; }
+#shine stop:first-child { stop-opacity: .22; }
+#shine stop:last-child { stop-opacity: .09; }

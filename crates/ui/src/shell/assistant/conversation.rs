@@ -501,7 +501,7 @@ impl Answer {
         let branch = &project.branch;
         let mut answer = Answer {
             activity: "Source control".into(),
-            detail: "Shows up to 30 paths from the latest Git status in Forge.".into(),
+            detail: "Shows up to 30 paths from the latest Git status in Wrenna.".into(),
             ..Default::default()
         };
         answer.text = if project.reading_git() {

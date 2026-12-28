@@ -76,7 +76,7 @@ pub(super) fn folder_kind(path: &Path) -> &'static str {
         "public" | "web" | "www" | "static" | "site" => "web",
         "examples" | "samples" | "demo" | "demos" => "examples",
         "sierra" => "sierra",
-        "forge" | "apps" | "projects" => "project",
+        "wrenna" | "forge" | "apps" | "projects" => "project",
         _ => "plain",
     }
 }

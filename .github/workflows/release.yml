@@ -1,4 +1,4 @@
-name: Publish FORGE 1.0.0
+name: Publish Wrenna 1.0.0
 
 # This release is triggered only by the maintainer's explicit v1.0.0 tag.
 on:
@@ -42,11 +42,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.source.outputs.run }}
         run: |
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'forge-*-test-*' --dir incoming
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'wrenna-*-test-*' --dir incoming
           python3 -B scripts/release_assets.py incoming release "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - name: Publish the six native packages, sidecars and checksum manifest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title 'FORGE 1.0.0' --notes-file docs/releases/1.0.0.md --latest
+            --verify-tag --title 'Wrenna 1.0.0' --notes-file docs/releases/1.0.0.md --latest

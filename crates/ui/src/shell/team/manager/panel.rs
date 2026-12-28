@@ -104,13 +104,13 @@ impl Manager {
         let (label, detail, title, note) = match op {
             FileOp::Transfer(Transfer::Attach(..), _) => (
                 "File to attach",
-                "Choose a regular file up to 4 MiB. You can attach four files per message. Forge keeps a copy in this draft until you send or remove it.",
+                "Choose a regular file up to 4 MiB. You can attach four files per message. Wrenna keeps a copy in this draft until you send or remove it.",
                 "Before you send",
                 "Everyone in this session can keep the file, even if you send it offline and host later. It will also be included in session exports.",
             ),
             FileOp::Transfer(Transfer::Save(..), _) => (
                 "Save as",
-                "Choose a new file name and location. Forge never replaces or opens a file.",
+                "Choose a new file name and location. Wrenna never replaces or opens a file.",
                 "Check the source",
                 "Names in this session are unverified. Only open files from people you trust.",
             ),
@@ -122,7 +122,7 @@ impl Manager {
             ),
             FileOp::Archive(Archive::Export(_)) => (
                 "Save as",
-                "Choose a new file name. Forge adds .forge-session if needed and never replaces an existing file. The session stays saved on this device.",
+                "Choose a new file name. Wrenna adds .forge-session if needed and never replaces an existing file. The session stays saved on this device.",
                 "Keep this archive private",
                 ARCHIVE_NOTICE,
             ),
@@ -304,7 +304,7 @@ impl Manager {
         let mut identity = group(u).child(self.field_row(u, Action::Name, "Display name"));
         let Some(review) = &self.invitation else {
             return body.child(identity)
-                .child(note(u, "link", "Copy a private invite from a host you trust. Forge checks the invite offline so you can review it before connecting."));
+                .child(note(u, "link", "Copy a private invite from a host you trust. Wrenna checks the invite offline so you can review it before connecting."));
         };
         let network_name = match review.invite.mode() {
             Mode::Lan => "LAN invite",

@@ -143,7 +143,7 @@ impl CommandRegistry {
                 "workspace.open_current",
                 "Open Current Working Directory as Workspace",
                 "Project",
-                "Open the current folder in FORGE and save it to recent projects",
+                "Open the current folder in Wrenna and save it to recent projects",
             ),
             (
                 "diagnostics.ping_task",

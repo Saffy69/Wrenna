@@ -33,7 +33,7 @@ impl Sheet {
             DeleteMission(_) => "Delete mission draft",
             Notifications => "Notifications",
             Profile => "Profile and GitHub",
-            Pro => "About Forge",
+            Pro => "About Wrenna",
             Branch => "Local branches",
             CreateBranch => "New local branch",
             ConfirmBranch => "Switch branch",
@@ -67,7 +67,7 @@ impl Sheet {
             Notifications => "bell",
             LiveSessions => "team",
             Profile => "profile",
-            Pro => "forge",
+            Pro => "wrenna",
             Branch | Commit | CreateBranch | ConfirmBranch => "branch",
             Logs => "log",
             Discard | DeleteMission(_) => "delete",
@@ -683,9 +683,9 @@ impl ForgeShell {
                 .when(welcome, |r| {
                     r.child(
                         img(if u.light() {
-                            "forge.png"
+                            "wrenna.png"
                         } else {
-                            "forge-dark.png"
+                            "wrenna-dark.png"
                         })
                         .size(u.p(44.)),
                     )
@@ -694,7 +694,7 @@ impl ForgeShell {
                 .child(
                     u.label(
                         if welcome {
-                            "Welcome to FORGE"
+                            "Welcome to Wrenna"
                         } else {
                             sheet.title()
                         },
@@ -1096,7 +1096,7 @@ impl ForgeShell {
             Notifications | Logs => {
                 let core = self.core.lock();
                 if sheet == Logs {
-                    body = body.child(note("FORGE desktop ready"));
+                    body = body.child(note("Wrenna desktop ready"));
                     for task in core.background_tasks().iter().rev().take(6) {
                         body = body.child(note(&format!("{}  ·  {:?}", task.label, task.status)));
                     }
@@ -1186,17 +1186,18 @@ impl ForgeShell {
                         .py(u.p(22.))
                         .child(
                             img(if u.light() {
-                                "forge.png"
+                                "wrenna.png"
                             } else {
-                                "forge-dark.png"
+                                "wrenna-dark.png"
                             })
                             .size(u.p(104.)),
                         )
                         .child(
-                            u.label("Forge", 24., u.text_primary)
+                            u.label("Wrenna", 24., u.text_primary)
                                 .font_weight(FontWeight::BOLD),
                         )
                         .child(u.sub(concat!("Version ", env!("CARGO_PKG_VERSION"))))
+                        .child(u.sub("Powered by Forge"))
                         .child(u.sub("Rust  ·  GPUI  ·  Apache 2.0")),
                 );
             }

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>Wrenna</title>
+  <defs>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".57" stop-color="#f8f6f0"/>
+      <stop offset="1" stop-color="#e2ded8"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".36" y2="1">
+      <stop stop-color="#46536a"/>
+      <stop offset=".55" stop-color="#222d40"/>
+      <stop offset="1" stop-color="#161923"/>
+    </linearGradient>
+    <linearGradient id="copper" x1=".28" y1="0" x2=".7" y2="1">
+      <stop stop-color="#ffb439"/>
+      <stop offset=".6" stop-color="#ff701d"/>
+      <stop offset="1" stop-color="#e5380d"/>
+    </linearGradient>
+    <linearGradient id="ember" x2=".5" y2="1">
+      <stop stop-color="#ff8326"/>
+      <stop offset="1" stop-color="#c9350d"/>
+    </linearGradient>
+    <linearGradient id="shine" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".95"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".58"/>
+    </linearGradient>
+    <filter id="ambient" x="-.2" y="-.2" width="1.4" height="1.4">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="edge" x="-.2" y="-.2" width="1.4" height="1.4">
+      <feGaussianBlur stdDeviation="1.1"/>
+    </filter>
+    <path id="tile" d="M87 23H169C214 23 233 42 233 87V169C233 214 214 233 169 233H87C42 233 23 214 23 169V87C23 42 42 23 87 23Z"/>
+    <path id="bird" d="M69 146L108 102C126 99 130 73 158 73C175 73 185 83 191 95L214 103Q218 105 214 106L191 111C188 165 164 192 126 192C98 192 76 174 69 146Z"/>
+    <path id="wing" d="M54 149C74 145 89 106 120 106C139 106 153 116 158 131L127 159C108 176 75 174 54 154Q51 151 54 149Z"/>
+  </defs>
+  <use xlink:href="#tile" fill="#121720" opacity=".24" transform="translate(0 6)" filter="url(#ambient)"/>
+  <use xlink:href="#tile" fill="#131724" opacity=".33" transform="translate(0 2)" filter="url(#edge)"/>
+  <use xlink:href="#tile" fill="url(#porcelain)" stroke="#121929" stroke-opacity=".11"/>
+  <use xlink:href="#tile" fill="none" stroke="url(#shine)" stroke-width="1.5" transform="translate(1.28 1.28) scale(.99)"/>
+  <use xlink:href="#bird" fill="#121622" opacity=".25" transform="translate(0 7)" filter="url(#ambient)"/>
+  <use xlink:href="#bird" fill="#121622" opacity=".24" transform="translate(0 2)" filter="url(#edge)"/>
+  <use xlink:href="#bird" fill="url(#ink)"/>
+  <path d="M53 65Q51 59 57 63L109 102L82 129Z" fill="url(#copper)"/>
+  <path d="M50 94Q47 88 53 91L100 115L76 140Z" fill="url(#ember)"/>
+  <path d="M108 102C126 99 130 73 158 73C175 73 185 83 191 95C178 86 165 86 150 94L134 103Z" fill="#fff" opacity=".12"/>
+  <circle cx="166" cy="97" r="6.7" fill="url(#porcelain)"/>
+  <path d="M191 95L214 103Q218 105 214 106L191 111Z" fill="url(#copper)"/>
+  <use xlink:href="#wing" fill="#0d1120" opacity=".3" transform="translate(0 4)" filter="url(#ambient)"/>
+  <use xlink:href="#wing" fill="url(#copper)"/>
+  <path d="M54 149C74 145 89 106 120 106C139 106 153 116 158 131C151 119 137 112 121 112C94 112 76 147 54 149Z" fill="#fff" opacity=".34"/>
+  <path d="M54 154C79 157 106 150 123 131L140 112Q153 118 158 131L127 159C108 176 75 174 54 154Z" fill="url(#ember)"/>
+  <path d="M112 127L101 137L112 147M127 147L138 137L127 127" fill="none" stroke="#fff9ee" stroke-width="6.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

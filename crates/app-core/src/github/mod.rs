@@ -65,7 +65,7 @@ impl GitHub {
     /// A cancellation token can cover the whole flow including the initial request.
     pub fn new(cancel: CancellationToken) -> Result<Self> {
         let client = Client::builder()
-            .user_agent(concat!("FORGE-Desktop/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Wrenna/", env!("CARGO_PKG_VERSION")))
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(6))

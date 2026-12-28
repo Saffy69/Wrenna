@@ -18,7 +18,7 @@ actions!(
     ]
 );
 
-/// FORGE has one workbench window. Keep Quit available from the app menu
+/// Wrenna has one workbench window. Keep Quit available from the app menu
 /// when the window is minimized and run the same guard as the close button.
 pub fn install_desktop_menus(shell: WeakEntity<ForgeShell>, cx: &mut App) {
     cx.on_action(move |_: &QuitForge, cx| {
@@ -57,16 +57,16 @@ pub fn install_desktop_menus(shell: WeakEntity<ForgeShell>, cx: &mut App) {
 fn macos_menus() -> [Menu; 6] {
     use MenuItem as Item;
     [
-        Menu::new("FORGE").items([
+        Menu::new("Wrenna").items([
             Item::action("Settings…", ShowSettings),
             Item::separator(),
             Item::os_submenu("Services", SystemMenuType::Services),
             Item::separator(),
-            Item::action("Hide FORGE", HideForge),
+            Item::action("Hide Wrenna", HideForge),
             Item::action("Hide Others", HideOthers),
             Item::action("Show All", ShowAll),
             Item::separator(),
-            Item::action("Quit FORGE", QuitForge),
+            Item::action("Quit Wrenna", QuitForge),
         ]),
         Menu::new("File").items([
             Item::action("Open Project…", OpenProject),

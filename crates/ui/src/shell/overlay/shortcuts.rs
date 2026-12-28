@@ -286,7 +286,7 @@ impl Ui {
                     ("Toggle terminal", "Ctrl J / Ctrl `"),
                     ("Split editor", "Ctrl \\"),
                     ("Full screen", "F11"),
-                    ("Quit FORGE", "Ctrl Q"),
+                    ("Quit Wrenna", "Ctrl Q"),
                     ("Keyboard shortcuts", "F1"),
                     ("Customize shortcuts", "F1 then Tab"),
                 ],

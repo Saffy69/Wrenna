@@ -307,7 +307,7 @@ impl ForgeShell {
             ("branch", "GitHub", Action::Show(Page::GitHub)),
             ("open", "Switch project", Action::Projects),
             ("settings", "Settings", Action::Settings),
-            ("info", "About Forge", Action::About),
+            ("info", "About Wrenna", Action::About),
         ] {
             if action == Action::Projects {
                 rail = rail.child(space());
@@ -685,21 +685,21 @@ impl ForgeShell {
                     }));
                 } else if p.signed_in().is_some() {
                     if p.saved {
-                        options = options.child(paragraph(u, "Your sign-in is saved on this device. Forget it to keep using GitHub until you quit Forge."))
+                        options = options.child(paragraph(u, "Your sign-in is saved on this device. Forget it to keep using GitHub until you quit Wrenna."))
                             .child(p.button(u, Action::Forget, "Forget saved sign-in", false, cx).self_start());
                     } else {
-                        options = options.child(paragraph(u, "You’re signed in until you quit Forge. Saving replaces any previous Forge sign-in on this device."))
+                        options = options.child(paragraph(u, "You’re signed in until you quit Wrenna. Saving replaces any previous Wrenna sign-in on this device."))
                             .child(p.button(u, Action::Save, "Save sign-in", false, cx).self_start());
                     }
                 } else {
-                    options = options.child(paragraph(u, "Use a GitHub sign-in you previously saved in Forge, or remove it from this device."))
+                    options = options.child(paragraph(u, "Use a GitHub sign-in you previously saved in Wrenna, or remove it from this device."))
                         .child(row().gap(u.p(10.)).flex_wrap()
                             .child(p.button(u, Action::Restore, "Use saved sign-in", true, cx))
                             .child(p.button(u, Action::Forget, "Forget saved sign-in", false, cx)));
                 }
                 options.when(p.signed_in().is_some(), |d| d.child(u.line().bg(u.hairline()))
                     .child(u.title("Sign out of GitHub"))
-                    .child(paragraph(u, "Sign out of Forge on this device and remove this account’s saved sign-in. To revoke access on GitHub, go to Settings → Applications."))
+                    .child(paragraph(u, "Sign out of Wrenna on this device and remove this account’s saved sign-in. To revoke access on GitHub, go to Settings → Applications."))
                     .child(p.button(u, Action::SignOut, "Sign out", false, cx).self_start()))
                     .child(p.link(u, Action::Back, if p.back == Page::Workspace { "Back to workspace" } else { "Back to GitHub" }, cx).self_start())
             }
@@ -707,7 +707,7 @@ impl ForgeShell {
                 .child(row().size(u.p(57.)).justify_center().rounded(u.p(15.)).bg(u.text_primary)
                     .child(u.mark("branch", 34., u.bg_canvas)))
                 .child(u.label("Connect GitHub", 22., u.text_primary).font_weight(FontWeight::SEMIBOLD))
-                .child(paragraph(u, "See your public repositories, followers and recent events. Forge requests no additional OAuth scopes. Your code and local projects stay on this device.").max_w(u.p(435.)).text_center())
+                .child(paragraph(u, "See your public repositories, followers and recent events. Wrenna requests no additional OAuth scopes. Your code and local projects stay on this device.").max_w(u.p(435.)).text_center())
                 .child(p.button(u, Action::SignIn, "Sign in with GitHub", true, cx))
                 .child(p.link(u, Action::Show(Page::Lookup), "View a public profile", cx))
                 .child(u.line().bg(u.hairline()))

@@ -1,20 +1,20 @@
-# The FORGE workbench
+# The Wrenna workbench
 
 [Projects](#open-a-project) · [Shortcuts](#keyboard-shortcuts) · [Editing](#edit-and-preview) · [Run and Git](#run-commands-and-review-changes) · [Assistant](#assistant-and-models) · [Extensions](#extensions) · [Collaboration](#collaboration) · [GitHub](#profile-and-github)
 
 ## Open a project
 
-Choose **Open folder** or press **Ctrl O**. Select a recent project, use the system folder picker or type an absolute path. Press **Enter** to open the selection and **Esc** to cancel. You can also launch FORGE from a shell. Substitute the path to the extracted executable if it is outside your PATH.
+Choose **Open folder** or press **Ctrl O**. Select a recent project, use the system folder picker or type an absolute path. Press **Enter** to open the selection and **Esc** to cancel. You can also launch Wrenna from a shell. Substitute the path to the extracted executable if it is outside your PATH.
 
 | Command | Opens |
 | --- | --- |
-| `forge` | Last available project. On first launch, a suitable working directory or the project chooser. |
-| `forge .` | Current directory, even when you have another project saved |
-| `forge "Route planner"` | A project at a relative or absolute path |
-| `forge src/main.rs` | A file in its containing directory |
-| `forge -- -notes.md` | A file whose name starts with a dash |
-| `forge --sierra` | An editable copy of a trail guide with its own settings, chats and extensions |
-| `forge --version`, `forge --help` | Version or command-line help |
+| `wrenna` | Last available project. On first launch, a suitable working directory or the project chooser. |
+| `wrenna .` | Current directory, even when you have another project saved |
+| `wrenna "Route planner"` | A project at a relative or absolute path |
+| `wrenna src/main.rs` | A file in its containing directory |
+| `wrenna -- -notes.md` | A file whose name starts with a dash |
+| `wrenna --sierra` | An editable copy of a trail guide with its own settings, chats and extensions |
+| `wrenna --version`, `wrenna --help` | Version or command-line help |
 
 **Compass** is an in-memory Rust example in the project chooser. Try a change in `src/main.rs` or search for `minutes`. To keep an edit, save a copy to a new absolute path in an existing directory. Compass starts fresh when reopened.
 
@@ -46,11 +46,11 @@ Press **F1** for the full reference. Press **Tab** to customize an action, use *
 | Adjust editor type size or image zoom, reset | Ctrl +, Ctrl −, Ctrl 0 |
 | Switch theme or toggle glass | Ctrl Shift T or Ctrl Shift G |
 | Full screen | F11 |
-| Quit FORGE | Ctrl Q |
+| Quit Wrenna | Ctrl Q |
 
 On macOS, use **Command** for most Ctrl shortcuts. **Ctrl Tab**, **Ctrl Shift Tab**, **Ctrl Space** and **Ctrl + backtick** keep Control. So do **Ctrl M** and **Ctrl Shift M** for meetings and **Ctrl R** for Vim redo in Normal mode. Use **Option Command F** for Replace and **Shift Command Z** for Redo. Editor navigation uses **Ctrl Option ←** and **Ctrl Option →** on macOS, **Alt ←** and **Alt →** elsewhere.
 
-On macOS, the **FORGE** menu includes **Settings**, **Hide** and **Quit FORGE**. **Command Q** checks for unsaved tabs. On Windows, **Alt F4** remains available for window close. In **Settings**, use **Tab** or the arrow keys to move, **Home** and **End** to jump, then **Space** or **Enter** to choose a control.
+On macOS, the **Wrenna** menu includes **Settings**, **Hide** and **Quit Wrenna**. **Command Q** checks for unsaved tabs. On Windows, **Alt F4** remains available for window close. In **Settings**, use **Tab** or the arrow keys to move, **Home** and **End** to jump, then **Space** or **Enter** to choose a control.
 
 In Projects and Mission drafts, use the arrow keys or Tab to select a row and Enter to open it. The unsaved-changes dialog starts on **Keep editing**. In the terminal and Run dialog, **↑** recalls earlier commands and **↓** returns to your unfinished input.
 
@@ -61,14 +61,14 @@ Useful Vim motions include **h j k l**, **w b e**, **gg** and **G**. Try **v** o
 ## Edit and preview
 
 - **Ctrl P** finds files. **Ctrl Shift O** jumps to a symbol in the active file. **Ctrl Shift F** searches saved project text. It respects ignore rules, skips hidden entries, `target` and `node_modules`, and shows up to 150 matches. In Compass it searches the in-memory files, including edits.
-- Press **Ctrl N** for a scratch tab. Use **Save As** to create a new project-relative path such as `src/routes/day_one.rs`. FORGE can create missing folders. Choose a visible path inside the project without parent-directory components or symbolic links. Text files must be UTF-8, at most 8 MiB, without NUL bytes.
+- Press **Ctrl N** for a scratch tab. Use **Save As** to create a new project-relative path such as `src/routes/day_one.rs`. Wrenna can create missing folders. Choose a visible path inside the project without parent-directory components or symbolic links. Text files must be UTF-8, at most 8 MiB, without NUL bytes.
 - If the file on disk changed since you opened it, keep the tab, save your edits under another name and compare the two copies. Save or discard modified tabs before leaving a project. Unsaved changes are held in memory.
 - In the VS Code preset, **Alt Shift ↓ / ↑** duplicates lines, **Ctrl Shift K** deletes lines and **Ctrl /** toggles comments. **Alt Shift F** formats JSON directly. For Rust and Go, install `rustfmt` or `gofmt` and make sure the editor can find the command on PATH.
 - **Preview** shows the outline for supported source files, renders small Markdown documents and displays supported images. The route card is specific to Sierra. **Ctrl Shift B** toggles the inspector. Switch between **Preview** and **Assistant** from its header.
 
 ## Run commands and review changes
 
-**Run** and the **Terminal** share a command history for the current project. Type a command and press **Enter**. Use **Stop** to cancel it. FORGE starts each command in the project directory with `sh` on Linux and macOS or `cmd.exe` on Windows. Commands run with your operating system permissions. Read them before running them.
+**Run** and the **Terminal** share a command history for the current project. Type a command and press **Enter**. Use **Stop** to cancel it. Wrenna starts each command in the project directory with `sh` on Linux and macOS or `cmd.exe` on Windows. Commands run with your operating system permissions. Read them before running them.
 
 This panel handles noninteractive commands such as `cargo test` and `git status`. It streams the last 64 KiB of output and keeps up to 64 commands in memory. Use a separate terminal for interactive prompts, a persistent shell or full-screen programs.
 
@@ -77,7 +77,7 @@ With Git on PATH, open the repository root and choose **Changes** or the Git men
 1. Use **↑ / ↓** to select a path, **Enter** to inspect its diff and **Backspace** to go back. Large diffs are truncated at 64 KiB.
 2. Press **Space** to stage or unstage a file. **Ctrl R** reloads status. Press **Ctrl Enter** to review staged changes. Check the paths, enter a commit message and confirm to create a local commit.
 3. Press **Ctrl B** in the changes list to create or switch local branches on a clean checkout. Use Git directly for remote operations and conflicts.
-4. **Restore** replaces an eligible modified file with the staged version. Recheck the confirmation carefully. FORGE first copies the previous working file to the local app data folder under `recovery` and reports the backup path.
+4. **Restore** replaces an eligible modified file with the staged version. Recheck the confirmation carefully. Wrenna first copies the previous working file to the local app data folder under `recovery` and reports the backup path.
 
 ## Assistant and models
 
@@ -89,26 +89,26 @@ Start with `/files` for open tabs and modified markers, `/outline` for symbols i
 
 ### Connect a model
 
-Open **Model Cockpit** with **Ctrl 5**, or go to **Models** in Assistant. FORGE starts offline. Choose one connection for this window.
+Open **Model Cockpit** with **Ctrl 5**, or go to **Models** in Assistant. Wrenna starts offline. Choose one connection for this window.
 
 | Connection | Setup |
 | --- | --- |
-| **Ollama** | Start a local Ollama server with a model installed. FORGE uses `http://127.0.0.1:11434/v1` without an API key. |
+| **Ollama** | Start a local Ollama server with a model installed. Wrenna uses `http://127.0.0.1:11434/v1` without an API key. |
 | **Compatible API** | Set `FORGE_AI_BASE_URL` in the launch environment. Choose an OpenAI-compatible base, including the version segment if required. The client appends `/models` and `/chat/completions`. |
 
-For the compatible API, `FORGE_AI_MODEL` preselects a model and `FORGE_AI_API_KEY` supplies an optional bearer token. Supply keys through your own private launch environment. Keep secrets out of project files, command history, URLs, prompts and attachments. Use HTTPS for remote servers. HTTP is supported only on loopback. URLs with embedded credentials, queries or fragments are rejected.
+Wrenna reads the Forge system’s `FORGE_*` launch settings. For the compatible API, `FORGE_AI_MODEL` preselects a model and `FORGE_AI_API_KEY` supplies an optional bearer token. Supply keys through your own private launch environment. Keep secrets out of project files, command history, URLs, prompts and attachments. Use HTTPS for remote servers. HTTP is supported only on loopback. URLs with embedded credentials, queries or fragments are rejected.
 
 For example, with an existing compatible server on this computer, launch from a POSIX shell with the following command.
 
 ```sh
-FORGE_AI_BASE_URL=http://127.0.0.1:8080/v1 forge .
+FORGE_AI_BASE_URL=http://127.0.0.1:8080/v1 wrenna .
 ```
 
 In PowerShell, set the environment variable in the shell that launches the app.
 
 ```powershell
 $env:FORGE_AI_BASE_URL = 'http://127.0.0.1:8080/v1'
-.\forge.exe .
+.\wrenna.exe .
 ```
 
 Choose **Compatible API** in the app after launch. **Refresh** contacts the selected provider to list models. You can also enter an exact model ID manually. A provider may charge for requests or retain content. Check its terms before sharing work.
@@ -127,17 +127,17 @@ The Assistant never runs shell commands or tools from a response. Review generat
 
 Press **Ctrl 6**. Browse the bundled catalog offline. **Ctrl R** refreshes listings from GitHub. **Ctrl F** searches by name, ID, action or prefix and **Alt F** filters results. **Enter** opens a pack. Use **Ctrl Tab** to change sections, **Tab** to move between actions and **Enter** to choose one. **Alt M** opens the catalog menu.
 
-Choose **Install** and review the confirmation. FORGE downloads that version from [Saffy69/forge](https://github.com/Saffy69/forge/tree/main/extensions), verifies its size, SHA-256, format and compatibility, then stores it in the current profile. Installed packs work offline across projects. Updates need confirmation. Disable a pack to hide its contributions, repair a damaged copy or uninstall it. Inserted text stays in your files.
+Choose **Install** and review the confirmation. Wrenna downloads that version from [Saffy69/forge](https://github.com/Saffy69/forge/tree/main/extensions), verifies its size, SHA-256, format and compatibility, then stores it in the current profile. Installed packs work offline across projects. Updates need confirmation. Disable a pack to hide its contributions, repair a damaged copy or uninstall it. Inserted text stays in your files.
 
 - **Snippet** — Install **Rust Field Kit**, open a Rust file, type `rsfreq` and press **Ctrl Space**. Accept the suggestion and inspect the inserted function.
 - **Template** — Choose **Open** to create an unsaved tab. Use **Save As** to name the new file.
 - **Prompt** — Choose **Draft** to add text in Assistant. Check the draft and context before sending.
 
-FORGE 1.0 packs contain text contributions. They cannot install executable hooks, launch background services or send requests. VS Code marketplace packages require a different runtime. To propose a new pack, see the [contributor guide](https://github.com/Saffy69/forge/blob/main/extensions/README.md).
+Forge 1.0 packs contain text contributions. They cannot install executable hooks, launch background services or send requests. VS Code marketplace packages require a different runtime. To propose a new pack, see the [contributor guide](https://github.com/Saffy69/forge/blob/main/extensions/README.md).
 
 ## Collaboration
 
-Press **Ctrl 4** and choose **Live sessions** to start offline, host or join. FORGE saves history and attached files locally per project. Reopen a session from **Saved**. **Export…** creates a separate plaintext `.forge-session` file. See the [Live sessions guide](LIVE_SESSIONS.md) for sharing history, importing a copy and joining Jitsi calls.
+Press **Ctrl 4** and choose **Live sessions** to start offline, host or join. Wrenna saves history and attached files locally per project. Reopen a session from **Saved**. **Export…** creates a separate plaintext `.forge-session` file. See the [Live sessions guide](LIVE_SESSIONS.md) for sharing history, importing a copy and joining Jitsi calls.
 
 Hover over a message in the main chat and choose **Reply in main chat** (the curved arrow). The composer shows the author and a short excerpt. Choose another message to change the quote, or press **Esc** or click **×** to remove it and keep your draft. Press **Enter** to post the reply in the main chat. Click a quote to find the original message in the room.
 
@@ -155,9 +155,9 @@ Choose the avatar at the bottom of the sidebar or Extensions rail. You can also 
 
 Choose **View a public profile** and enter a GitHub username to preview a public account while signed out. Closing the sheet clears this preview. To connect your own account, choose **Sign in with GitHub**.
 
-1. When prompted for a client ID, use the public Client ID of a trusted GitHub OAuth app with **Device Flow** enabled. The app owner can enable this under [GitHub Developer settings → OAuth Apps](https://github.com/settings/developers). You can also set `FORGE_GITHUB_CLIENT_ID` when launching or building FORGE. A launch setting overrides the build setting. Never enter a client secret, password or personal access token.
-2. Choose **Copy code**, then **Open GitHub**. At [github.com/login/device](https://github.com/login/device), enter the temporary code. Verify the app and requested permissions before approving. FORGE requests no OAuth scopes. Return to FORGE to see your profile.
-3. Choose **Account → Save sign-in** to store the sign-in in the system keychain. This replaces any previously saved FORGE GitHub sign-in. Otherwise the session ends when you quit. On a later launch choose **Saved sign-in → Use saved sign-in** to connect again. FORGE only checks the keychain on request.
+1. When prompted for a client ID, use the public Client ID of a trusted GitHub OAuth app with **Device Flow** enabled. The app owner can enable this under [GitHub Developer settings → OAuth Apps](https://github.com/settings/developers). You can also set `FORGE_GITHUB_CLIENT_ID` when launching or building Wrenna. A launch setting overrides the build setting. Never enter a client secret, password or personal access token.
+2. Choose **Copy code**, then **Open GitHub**. At [github.com/login/device](https://github.com/login/device), enter the temporary code. Verify the app and requested permissions before approving. Wrenna requests no OAuth scopes. Return to Wrenna to see your profile.
+3. Choose **Account → Save sign-in** to store the sign-in in the system keychain. This replaces any previously saved Wrenna GitHub sign-in. Otherwise the session ends when you quit. On a later launch choose **Saved sign-in → Use saved sign-in** to connect again. Wrenna only checks the keychain on request.
 4. **Forget saved sign-in** removes the saved entry while you continue using the current session. **Sign out** disconnects this account and removes its saved entry. If removal fails, unlock the keychain and retry **Forget saved sign-in**. Revoke app access separately under [GitHub Settings → Applications](https://github.com/settings/applications).
 
-Use **Refresh profile** for a new snapshot. The chart groups up to 100 recent public events in local time. GitHub can delay or omit events, and the first day may be incomplete. Select an event to open its GitHub page or repository. **Repositories** shows up to six public repositories ordered by recent pushes. FORGE keeps GitHub identity separate from collaboration names and sends no local project files to GitHub.
+Use **Refresh profile** for a new snapshot. The chart groups up to 100 recent public events in local time. GitHub can delay or omit events, and the first day may be incomplete. Select an event to open its GitHub page or repository. **Repositories** shows up to six public repositories ordered by recent pushes. Wrenna keeps GitHub identity separate from collaboration names and sends no local project files to GitHub.

@@ -46,7 +46,7 @@ impl StartupMetrics {
             tracing::info!(
                 startup_ms = elapsed.as_secs_f64() * 1000.0,
                 rss_kib = read_current_rss_kib(),
-                "FORGE first frame recorded"
+                "Wrenna first frame recorded"
             );
         }
         elapsed

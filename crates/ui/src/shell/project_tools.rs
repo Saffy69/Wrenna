@@ -148,7 +148,7 @@ impl CommandOutput {
 
 fn git_command(root: &Path) -> Command {
     let mut cmd = quiet_command("git");
-    // Launching FORGE from a hook or another Git process must not direct
+    // Launching Wrenna from a hook or another Git process must not direct
     // reads or writes at a different checkout, worktree or index.
     for name in [
         "GIT_DIR",

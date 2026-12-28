@@ -31,9 +31,9 @@ class PromotionTests(unittest.TestCase):
         lock = sha256(ROOT / "Cargo.lock")
         toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
         for triple, platform in TARGETS.items():
-            folder = self.incoming / f"forge-{platform}-test-1"
+            folder = self.incoming / f"wrenna-{platform}-test-1"
             folder.mkdir()
-            root = home / f"forge-{self.version}-{platform}"
+            root = home / f"wrenna-{self.version}-{platform}"
             root.mkdir()
             executable, files = package_layout(platform)
             for name in files - {"BUILD.txt"}:
@@ -47,7 +47,7 @@ class PromotionTests(unittest.TestCase):
                 else:
                     (root / name).write_text(f"fixture {name}\n", encoding="utf-8")
             (root / "BUILD.txt").write_text(
-                f"FORGE {self.version}\nTarget {triple}\nCommit {self.sha}\n"
+                f"Wrenna {self.version}\nTarget {triple}\nCommit {self.sha}\n"
                 f"rustc {toolchain} (fixture)\ncargo {toolchain} (fixture)\nCargo.lock SHA-256  {lock}\n",
                 encoding="utf-8",
             )
@@ -138,9 +138,9 @@ class PromotionTests(unittest.TestCase):
             self.rewrite(platform, write_archive)
 
         cases = [
-            ("windows-arm64", "forge.exe", native_header("windows-x86_64"), "native windows-arm64"),
-            ("linux-x86_64", "forge", native_header("linux-arm64"), "native linux-x86_64"),
-            ("macos-arm64", "FORGE.app/Contents/MacOS/forge", native_header("macos-x86_64"), "native macos-arm64"),
+            ("windows-arm64", "wrenna.exe", native_header("windows-x86_64"), "native windows-arm64"),
+            ("linux-x86_64", "wrenna", native_header("linux-arm64"), "native linux-x86_64"),
+            ("macos-arm64", "Wrenna.app/Contents/MacOS/wrenna", native_header("macos-x86_64"), "native macos-arm64"),
             ("linux-arm64", "licenses/Extension-art.txt", b"old notice", "Extension-art.txt"),
             ("macos-x86_64", "docs/INSTALL.md", b"old instructions", "INSTALL.md"),
         ]
@@ -170,7 +170,7 @@ class PromotionTests(unittest.TestCase):
 
     def test_select_latest_successful_archives_in_repeated_run(self):
         older = self.packages["macos-x86_64"].parent
-        shutil.copytree(older, older.with_name("forge-macos-x86_64-test-2"))
+        shutil.copytree(older, older.with_name("wrenna-macos-x86_64-test-2"))
         self.packages["macos-x86_64"].write_bytes(b"outdated")
         with redirect_stdout(io.StringIO()):
             collect(self.incoming, self.dest, self.tag, self.sha)
