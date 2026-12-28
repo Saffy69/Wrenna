@@ -173,7 +173,7 @@ async fn execute(
                     text: if warning {
                         "Another window changed your extensions. Reloaded the profile. Try again."
                     } else {
-                        "Download stopped. Reloaded installed extensions."
+                        "Reloaded installed extensions after the stop request."
                     }.into(),
                     warning,
                     retry: None,

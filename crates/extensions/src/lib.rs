@@ -52,7 +52,7 @@ pub use manifest::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex},
 };
 use store::{Change, State};
 
@@ -82,6 +82,18 @@ struct Installed {
     listing: Listing,
     enabled: bool,
     data: Option<Contributions>,
+}
+
+impl Installed {
+    fn check_successor(&self, next: &Listing) -> Result<()> {
+        // A syntactically valid pin can itself be damaged. Do not let it veto
+        // repair of the same version from an independently checked catalog.
+        // A working pin still requires exact identity, even when disabled.
+        if self.data.is_none() && self.listing.metadata.version == next.metadata.version {
+            return Ok(());
+        }
+        self.listing.check_successor(next)
+    }
 }
 
 /// One catalog item, or a local installation no longer listed in the registry.
@@ -148,6 +160,9 @@ impl Entry {
 struct Profile {
     database: PathBuf,
     remote: Remote,
+    // A cancelled caller can return while SQLite is finishing its commit.
+    // A subsequent reload on this profile must observe the outcome first.
+    commit: Mutex<()>,
 }
 
 /// Immutable, cheap-to-clone snapshot. Replace it with the returned snapshot
@@ -173,6 +188,7 @@ impl Registry {
         let profile = Arc::new(Profile {
             database: data_dir.canonicalize()?.join(source.database()),
             remote: Remote::new(source),
+            commit: Mutex::new(()),
         });
         let state = store::load(&profile.database)?;
         Ok(Self::assemble(profile, state))
@@ -184,15 +200,37 @@ impl Registry {
                 Ok(c) if c.revision < bundled().revision => {
                     (bundled().clone(), CatalogSource::Bundled)
                 }
-                Ok(c) if bundled().check_successor(&c).is_ok() => (c, CatalogSource::Cached),
+                Ok(c)
+                    if bundled().check_successor(&c).is_ok()
+                        && c.extensions.iter().all(|next| {
+                            state
+                                .installed
+                                .get(&next.metadata.id)
+                                .is_none_or(|pin| pin.check_successor(next).is_ok())
+                        }) =>
+                {
+                    (c, CatalogSource::Cached)
+                }
                 _ => (bundled().clone(), CatalogSource::InvalidCache),
             },
             None => (bundled().clone(), CatalogSource::Bundled),
         };
         let mut entries = Vec::with_capacity(catalog.extensions.len() + state.installed.len());
         for latest in catalog.extensions {
+            let installed = state.installed.remove(&latest.metadata.id).filter(|pin| {
+                if pin.data.is_none()
+                    && pin.listing.metadata.version == latest.metadata.version
+                    && pin.listing != latest
+                {
+                    // Display the catalog details for repair. Leave the row and
+                    // its enabled preference untouched until the user confirms.
+                    state.unreadable.push(latest.metadata.id.clone());
+                    return false;
+                }
+                true
+            });
             entries.push(Entry {
-                installed: state.installed.remove(&latest.metadata.id),
+                installed,
                 latest: Some(latest),
             });
         }
@@ -262,10 +300,15 @@ impl Registry {
 
     /// Re-read changes made in another window, offline, on a blocking worker.
     pub fn reload(&self) -> Result<Self> {
-        Ok(Self::assemble(
-            self.profile.clone(),
-            store::load(&self.profile.database)?,
-        ))
+        let state = {
+            let _guard = self
+                .profile
+                .commit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            store::load(&self.profile.database)?
+        };
+        Ok(Self::assemble(self.profile.clone(), state))
     }
 
     /// Offline, on a blocking worker. Installed versions remain pinned.
@@ -292,7 +335,14 @@ impl Registry {
     }
 
     fn save(&self, change: Change<'_>, cancelled: impl Fn() -> bool) -> Result<Self> {
-        let state = store::save(&self.profile.database, self.generation, change, cancelled)?;
+        let state = {
+            let _guard = self
+                .profile
+                .commit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            store::save(&self.profile.database, self.generation, change, cancelled)?
+        };
         Ok(Self::assemble(self.profile.clone(), state))
     }
 
@@ -342,6 +392,9 @@ impl Registry {
         // Dropping the caller cancels the HTTP future directly. If a write is
         // already queued, the worker checks for cancellation before COMMIT.
         tokio::task::spawn_blocking(move || {
+            if send.is_closed() {
+                return;
+            }
             let result = snapshot.apply(id.as_deref(), &bytes, || send.is_closed());
             let _ = send.send(result);
         });
@@ -367,8 +420,8 @@ impl Registry {
         current.check_successor(&next)?;
         // A previously retired ID may be reintroduced after a gap.
         bundled().check_successor(&next)?;
-        for pin in self.entries.iter().filter_map(Entry::installed) {
-            if let Some(candidate) = next.find(&pin.metadata.id) {
+        for pin in self.entries.iter().filter_map(|e| e.installed.as_ref()) {
+            if let Some(candidate) = next.find(&pin.listing.metadata.id) {
                 pin.check_successor(candidate)?;
             }
         }

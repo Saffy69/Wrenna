@@ -367,6 +367,44 @@ fn stale_writers_and_cancellation_cannot_resurrect_removed_extensions() {
 }
 
 #[test]
+fn a_reload_after_cancellation_waits_for_a_commit_that_cannot_be_stopped() {
+    use std::{sync::mpsc, time::Duration};
+
+    let (_dir, registry) = setup();
+    let (pending, reached_commit) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    let (reading, started) = mpsc::channel();
+    let (snapshot, reloaded) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let writer = registry.clone();
+        let write = scope.spawn(move || {
+            // Simulate cancellation just after the final check but before
+            // SQLite publishes the transaction to other connections.
+            writer.apply(Some(RUST), &bytes(RUST), || {
+                pending.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(10)).unwrap();
+                false
+            })
+        });
+        reached_commit
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        scope.spawn(move || {
+            reading.send(()).unwrap();
+            snapshot.send(registry.reload().unwrap()).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let early = reloaded.recv_timeout(Duration::from_millis(100));
+        resume.send(()).unwrap();
+        let committed = write.join().unwrap().unwrap();
+        let observed =
+            early.unwrap_or_else(|_| reloaded.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(observed.generation, committed.generation);
+        assert!(observed.entry(RUST).unwrap().enabled());
+    });
+}
+
+#[test]
 fn concurrent_writes_allow_only_one_snapshot_to_commit() {
     for round in 0..12 {
         let (dir, registry) = setup();
@@ -586,6 +624,58 @@ fn damaged_cache_or_package_is_isolated_and_repairable() {
     assert_eq!(registry.enabled().count(), 1);
     let removed = registry.remove(PYTHON).unwrap();
     assert!(removed.reload().unwrap().unreadable().is_empty());
+}
+
+#[test]
+fn a_corrupt_but_parseable_pin_does_not_block_refresh_or_repair() {
+    let (_dir, registry) = setup();
+    let registry = install(&install(&registry, RUST), PYTHON)
+        .set_enabled(RUST, false)
+        .unwrap();
+    let db = Connection::open(&registry.profile.database).unwrap();
+    let mut pin = fixture().find(RUST).unwrap().clone();
+    pin.sha256 = "0".repeat(64);
+    db.execute(
+        "UPDATE installed SET pin = ? WHERE id = ?",
+        rusqlite::params![serde_json::to_vec(&pin).unwrap(), RUST],
+    )
+    .unwrap();
+
+    let registry = registry.reload().unwrap();
+    assert!(registry.entry(PYTHON).unwrap().enabled());
+    assert!(registry.entry(RUST).unwrap().can_install());
+    let refreshed = catalog(&registry, fixture()).unwrap();
+    assert!(refreshed.entry(RUST).unwrap().contributions().is_none());
+    let repaired = install(&refreshed, RUST).reload().unwrap();
+    let entry = repaired.entry(RUST).unwrap();
+    assert_eq!(entry.installed(), fixture().find(RUST));
+    assert!(!entry.damaged() && !entry.enabled());
+    assert!(repaired.unreadable().is_empty());
+    assert!(repaired.entry(PYTHON).unwrap().enabled());
+}
+
+#[test]
+fn a_conflicting_cache_cannot_displace_a_verified_installation_or_block_refresh() {
+    let (_dir, registry) = setup();
+    let registry = install(&registry, RUST);
+    let mut altered = fixture().clone();
+    altered.extensions[0].metadata.name = "Damaged name".into();
+    let db = Connection::open(&registry.profile.database).unwrap();
+    db.execute(
+        "UPDATE registry SET catalog = ?",
+        [serde_json::to_vec(&altered).unwrap()],
+    )
+    .unwrap();
+
+    let registry = registry.reload().unwrap();
+    assert_eq!(registry.source(), CatalogSource::InvalidCache);
+    let item = registry.entry(RUST).unwrap();
+    assert!(item.enabled());
+    assert_eq!(item.listing(), fixture().find(RUST).unwrap());
+    assert!(matches!(catalog(&registry, &altered), Err(Error::Conflict)));
+    let recovered = catalog(&registry, fixture()).unwrap().reload().unwrap();
+    assert_eq!(recovered.source(), CatalogSource::Cached);
+    assert!(recovered.entry(RUST).unwrap().enabled());
 }
 
 #[test]
