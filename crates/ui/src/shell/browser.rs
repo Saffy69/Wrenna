@@ -232,7 +232,9 @@ impl ForgeShell {
             ..Default::default()
         };
         let Some(root) = self.workspace.root.clone() else {
-            view.listing = Listing::sample(&dir);
+            if self.workspace.compass {
+                view.listing = Listing::sample(&dir);
+            }
             view.reorder(self.ui.sort_files, reveal.as_deref());
             self.ui.browser = Some(view);
             return;

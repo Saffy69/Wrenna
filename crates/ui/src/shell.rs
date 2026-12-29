@@ -29,6 +29,7 @@ mod formatting;
 mod gutter;
 mod images;
 mod keyboard;
+mod map;
 mod menus;
 mod missions;
 mod navigation;
@@ -38,6 +39,7 @@ mod pages;
 mod preview;
 mod profile;
 mod project_tools;
+mod snippets;
 mod symbols;
 mod team;
 mod tools;
@@ -47,6 +49,17 @@ use editor::{Pane, Workspace};
 pub use menus::install_desktop_menus;
 
 const GUTTER: f32 = 1.;
+
+fn dock_height(u: &Ui, l: &LayoutState) -> f32 {
+    let h = l
+        .bottom_dock_height_px
+        .clamp(120., (u.height - 410.).clamp(130., 420.));
+    if h == 154. && u.height < 810. {
+        134.
+    } else {
+        h
+    }
+}
 
 /// The user's dock preferences survive temporarily running out of space.
 /// When both cannot fit, the most recently requested side wins.
@@ -133,6 +146,8 @@ enum Sheet {
     Files,
     Symbols,
     GitStatus,
+    Hub,
+    Map,
     Diff,
     Projects,
     ProjectPath,
@@ -149,6 +164,7 @@ enum Sheet {
     Commit,
     Discard,
     Sessions,
+    Connection,
     ModelId,
     AttachTab,
     SharePrompt,
@@ -210,6 +226,8 @@ struct Session {
     sort_files: bool,
     outline: navigation::Outline,
     dock: project_tools::Dock,
+    hub: profile::Hub,
+    map: map::ProjectMap,
     selected: usize,
     picker_scroll: gpui::UniformListScrollHandle,
     shortcut_scroll: gpui::ScrollHandle,
@@ -220,7 +238,10 @@ struct Session {
     extensions: extensions::Extensions,
     preferences_scroll: gpui::ScrollHandle,
     permissions: [bool; 2],
+    tool_access: [bool; 8],
     models: assistant::Models,
+    connection: Option<assistant::Setup>,
+    vault_busy: bool,
     offline: bool,
     wrap: bool,
     formatting: bool,
@@ -231,9 +252,7 @@ struct Session {
     last_view: Option<View>,
     chat_visible: bool,
     drag: Option<Drag>,
-    tick: u32,
     no_motion: bool,
-    animated_view: bool,
 }
 
 impl Session {
@@ -355,14 +374,6 @@ impl ForgeShell {
                         let view = s.core.lock().layout().active_environment;
                         if view == View::Collaboration {
                             s.sync_team(cx);
-                        }
-                        if !s.ui.no_motion
-                            && !cx.reduce_motion()
-                            && s.ui.animated_view
-                            && s.ui.sheet.is_none()
-                        {
-                            s.ui.tick = s.ui.tick.wrapping_add(1);
-                            cx.notify();
                         }
                     })
                     .is_err()
@@ -572,6 +583,13 @@ impl ForgeShell {
     }
 
     fn open(&mut self, sheet: Option<Sheet>) {
+        if self.ui.sheet == Some(Sheet::Map) {
+            self.ui.map.finish_drag();
+        }
+        if self.ui.sheet == Some(Sheet::Connection) {
+            self.ui.connection = None;
+            self.ui.restore_shell_focus = true;
+        }
         if self.ui.sheet == Some(Sheet::SharePrompt) {
             self.ui.models.pending = None;
         }
@@ -594,7 +612,7 @@ impl ForgeShell {
         }
         let closing_agent = matches!(
             self.ui.sheet,
-            Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId)
+            Some(Sheet::Agent(_) | Sheet::Sessions | Sheet::ModelId | Sheet::Connection)
         ) && sheet.is_none();
         self.ui.missions.error = None;
         self.ui.project_path_error = None;
@@ -704,14 +722,7 @@ impl ForgeShell {
                 }
                 code = code.child(panes);
                 if l.bottom_dock_open {
-                    let h = l
-                        .bottom_dock_height_px
-                        .clamp(120., (u.height - 410.).clamp(130., 420.));
-                    let h = if h == 154. && u.height < 810. {
-                        134.
-                    } else {
-                        h
-                    };
+                    let h = dock_height(u, l);
                     code = code
                         .child(self.resize(u, Edge::Bottom, h, cx))
                         .child(self.tools(u, h, cx));
@@ -890,21 +901,21 @@ impl Render for ForgeShell {
         if l.active_environment == View::Collaboration {
             self.prepare_team(window, cx);
         }
-        self.ui.animated_view = match l.active_environment {
-            View::Collaboration => self.team.animated_lobby(),
-            View::Editor | View::MissionControl => {
-                self.workspace.root.is_none() && l.bottom_dock_open
-            }
-            _ => false,
-        };
         self.ui.chat_visible = chat;
         if editor
             && l.bottom_dock_open
             && self.workspace.root.is_some()
             && !self.ui.preview_expanded
-            && self.ui.dock == project_tools::Dock::Terminal
+            && matches!(
+                self.ui.dock,
+                project_tools::Dock::Terminal | project_tools::Dock::Tasks
+            )
         {
-            self.prepare_terminal(window, cx);
+            if self.ui.dock == project_tools::Dock::Terminal {
+                self.prepare_pty(&u, dock_height(&u, &l), window, cx);
+            } else {
+                self.prepare_terminal(window, cx);
+            }
         } else if self.terminal_focused(window, cx) {
             self.focus_handle.focus(window, cx);
             self.ui.last_editor = None;
@@ -1030,6 +1041,8 @@ impl Render for ForgeShell {
         root = root.child(self.workbench(&u, &l, cx));
         if let Some(sheet) = self.ui.sheet {
             root = root.child(self.overlay(&u, sheet, cx))
+        } else if let Some(link) = self.agent_review_link(&u, l.active_environment, cx) {
+            root = root.child(link);
         }
         // Client-decorated windows already have resize handles on untiled
         // edges. Leave those to the frame, including its rounded corners.

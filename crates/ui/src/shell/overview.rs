@@ -201,8 +201,15 @@ impl ForgeShell {
                         row()
                             .gap(u.p(6.))
                             .when(self.project.branch.is_empty(), |d| {
-                                d.child(u.icon("project", 16.))
-                                    .child(u.sub("Local project"))
+                                d.child(u.icon("project", 16.)).child(u.sub(
+                                    if self.workspace.root.is_some() {
+                                        "Local project"
+                                    } else if self.workspace.compass {
+                                        "Example project"
+                                    } else {
+                                        "Welcome"
+                                    },
+                                ))
                             })
                             .when(!self.project.branch.is_empty(), |d| {
                                 d.child(u.icon("branch", 15.))
@@ -226,7 +233,13 @@ impl ForgeShell {
                                 .root
                                 .as_ref()
                                 .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "Sample workspace".to_owned())
+                                .unwrap_or_else(|| {
+                                    if self.workspace.compass {
+                                        "In-memory example".into()
+                                    } else {
+                                        "Open a folder or start a scratch file.".into()
+                                    }
+                                })
                         })
                         .text_ellipsis_start(),
                     )
@@ -266,6 +279,14 @@ impl ForgeShell {
                     .child(
                         u.button("monitor", "pulse", cx, |s, _| s.open(Some(Sheet::Metrics)))
                             .tooltip(u.hint("System monitor")),
+                    )
+                    .child(
+                        u.hit("project-map", cx, Self::open_map)
+                            .gap(u.p(6.))
+                            .p(u.p(7.))
+                            .tooltip(u.hint("Project map"))
+                            .child(u.icon("plan", 16.))
+                            .when(!narrow, |r| r.child(u.text("Map"))),
                     )
                     .child(
                         u.hit("missions", cx, |s, _| s.open(Some(Sheet::Missions)))

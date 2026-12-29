@@ -6,7 +6,7 @@ use super::*;
 use forge_app_core::KeymapRegistry;
 use forge_storage::{KeybindingEntry, KeyboardPreferences, Keymap};
 use gpui::{InputPreference, Keystroke, KeystrokeEvent, OperatingSystem};
-use gpui_component::input::{Redo, Replace, Search, Undo};
+use gpui_component::input::{Copy as CopyText, Cut, Paste, Redo, Replace, Search, SelectAll, Undo};
 
 #[derive(Default)]
 pub(super) struct Keyboard {
@@ -66,6 +66,15 @@ impl Keyboard {
 // Stable identifier, human label, and the built-in shortcut. Custom bindings
 // are aliases, so switching presets or removing one never loses the original.
 pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
+    ("editor.cut", "Cut", "ctrl-x"),
+    ("editor.copy", "Copy", "ctrl-c"),
+    ("editor.paste", "Paste", "ctrl-v"),
+    ("editor.select_all", "Select all", "ctrl-a"),
+    (
+        "editor.all_matches",
+        "Select all occurrences",
+        "ctrl-shift-l",
+    ),
     ("editor.save", "Save", "ctrl-s"),
     ("editor.save_as", "Save as", "ctrl-shift-s"),
     ("editor.new", "New scratch tab", "ctrl-n"),
@@ -400,6 +409,8 @@ impl ForgeShell {
         let key = &e.keystroke;
         if self.ui.sheet == Some(Sheet::Shortcuts) && self.ui.keyboard.recording {
             self.record_key(key, cx);
+        } else if self.pty_key(key, window, cx) {
+            // An interactive shell owns its control keys, including Ctrl+C.
         } else if e.input_preference == InputPreference::CharacterInput {
             // In particular, AltGr can arrive as Ctrl+Alt on Windows.
             return;
@@ -454,6 +465,9 @@ impl ForgeShell {
         if !editor {
             return false;
         }
+        if self.snippet_key(key, window, cx) {
+            return true;
+        }
         let preset = self.ui.keyboard.prefs.preset;
         if preset == Keymap::Vim && self.vim_key(key, window, cx) {
             return true;
@@ -502,6 +516,11 @@ impl ForgeShell {
 
     pub(super) fn editor_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            "editor.cut" => window.dispatch_action(Box::new(Cut), cx),
+            "editor.copy" => window.dispatch_action(Box::new(CopyText), cx),
+            "editor.paste" => window.dispatch_action(Box::new(Paste), cx),
+            "editor.select_all" => window.dispatch_action(Box::new(SelectAll), cx),
+            "editor.all_matches" => self.edit_action("all_matches", window, cx),
             "editor.save" => self.save_file(None, cx),
             "editor.save_as" => self.prompt_save_as(),
             "editor.new" => self.open(Some(Sheet::NewFile)),

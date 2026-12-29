@@ -14,6 +14,8 @@ impl Sheet {
     fn title(self) -> &'static str {
         match self {
             GitStatus => "Source control",
+            Map => "Project map",
+            Hub => "GitHub and local history",
             Diff => "Review changes",
             Files => "Open file",
             Tabs => "Open tabs",
@@ -43,6 +45,7 @@ impl Sheet {
             Sessions => "Agent sessions",
             SharePrompt => "Review request",
             AttachTab => "Attach an open tab",
+            Connection => "Configure provider",
             ModelId => "Choose a model",
             LiveSessions => "Live sessions",
             Agent(i) => AGENTS[i].0,
@@ -53,7 +56,8 @@ impl Sheet {
     }
     fn glyph(self) -> &'static str {
         match self {
-            GitStatus | Diff => "branch",
+            Map => "plan",
+            GitStatus | Diff | Hub => "branch",
             Files => "open",
             Tabs => "split",
             Shortcuts => "command",
@@ -74,7 +78,7 @@ impl Sheet {
             Sessions => "bot",
             SharePrompt => "lock",
             AttachTab => "attach",
-            ModelId => "models",
+            Connection | ModelId => "models",
             Agent(i) => ["agent0", "agent1", "agent2"][i],
             Metrics => "pulse",
             NewFile => "add-file",
@@ -103,6 +107,18 @@ impl Sheet {
 
 impl ForgeShell {
     pub(super) fn prepare_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ui.sheet == Some(Map) {
+            self.prepare_map(window, cx);
+            return;
+        }
+        if self.ui.sheet == Some(Hub) {
+            self.prepare_hub(window, cx);
+            return;
+        }
+        if self.ui.sheet == Some(Connection) {
+            self.prepare_connection(window, cx);
+            return;
+        }
         let profile = self.ui.sheet == Some(Profile);
         let placeholder = if profile {
             self.profile.placeholder()
@@ -243,6 +259,15 @@ impl ForgeShell {
             self.open(sheet.is_none().then_some(Shortcuts));
             return true;
         }
+        if sheet == Some(Map) {
+            return self.map_key(key, window, cx);
+        }
+        if sheet == Some(Hub) {
+            return self.hub_key(key, window, cx);
+        }
+        if sheet == Some(Connection) {
+            return self.connection_key(key, window, cx);
+        }
         if sheet == Some(Profile) {
             return plain && self.profile_key(key, window, cx);
         }
@@ -282,7 +307,11 @@ impl ForgeShell {
             return true;
         }
         let Some(sheet) = sheet else {
-            if plain && !m.shift && self.terminal_focused(window, cx) {
+            if plain
+                && !m.shift
+                && self.ui.dock == project_tools::Dock::Tasks
+                && self.terminal_focused(window, cx)
+            {
                 match k {
                     "escape" => self.focus_editor(window, cx),
                     "up" | "down" => self.recall_command(k == "down", window, cx),
@@ -494,7 +523,7 @@ impl ForgeShell {
                     return;
                 }
                 self.workspace.save(&self.core);
-                self.workspace = Workspace::new(None, None);
+                self.workspace = Workspace::compass();
                 self.run_command("env.mission_control", cx);
             }
             _ => {
@@ -625,6 +654,8 @@ impl ForgeShell {
             .panel()
             .relative()
             .w(u.p(match sheet {
+                Map => (u.width - 48.).min(1120.),
+                Hub => (u.width - 48.).min(920.),
                 Diff => (u.width - 90.).min(870.),
                 GitStatus => (u.width - 80.).min(620.),
                 Shortcuts => 560.,
@@ -738,6 +769,29 @@ impl ForgeShell {
                         .bg(u.text_primary.opacity(0.075)),
                 ),
         );
+        if sheet == Map {
+            return self.present_sheet(
+                u,
+                sheet,
+                panel
+                    .h(u.p((u.height - 100.).min(880.)))
+                    .child(self.map_panel(u, cx)),
+                cx,
+            );
+        }
+        if sheet == Hub {
+            return self.present_sheet(
+                u,
+                sheet,
+                panel
+                    .h(u.p((u.height - 80.).min(790.)))
+                    .child(self.hub_panel(u, cx)),
+                cx,
+            );
+        }
+        if sheet == Connection {
+            return self.present_sheet(u, sheet, panel.child(self.connection_panel(u, cx)), cx);
+        }
         if sheet == SharePrompt {
             return self.present_sheet(u, sheet, self.share_panel(u, panel, cx), cx);
         }
@@ -890,7 +944,7 @@ impl ForgeShell {
                         } else {
                             "Save a copy"
                         },
-                        "Enter an absolute path in an existing folder. Compass stays in memory. Each save creates a new file.",
+                        "Enter an absolute path in an existing folder. Each save creates a new file without overwriting existing files.",
                     )
                 } else {
                     (
@@ -1166,17 +1220,17 @@ impl ForgeShell {
                 let (name, task, _) = AGENTS[i];
                 body = body
                     .child(note(task))
-                    .child(note("This role guides the model’s response. Start with an editable draft and review each request before sending."))
+                    .child(note("Review the plan, approve each tool and choose which results go back to the model. Change access in Tools."))
                     .child(item(
                         u.hit("agent-draft", cx, move |s, cx| s.start_role(i, cx)),
                         "compose",
                         &format!("Start a {name} chat"),
                     ).child(space()).child(u.sub("Enter")));
             }
-            Sessions | SharePrompt | ModelId | AttachTab => {
+            Connection | Sessions | SharePrompt | ModelId | AttachTab => {
                 unreachable!("dedicated assistant panel")
             }
-            Profile | LiveSessions => unreachable!("profile has its own panel"),
+            Profile | LiveSessions | Hub | Map => unreachable!("profile has its own panel"),
             Pro => {
                 body = body.child(
                     col()

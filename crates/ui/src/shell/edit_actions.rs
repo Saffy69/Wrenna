@@ -18,6 +18,22 @@ fn keywords(lang: &str) -> &'static str {
         "Go" => {
             "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"
         }
+        "Java" => {
+            "abstract boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public record return short static strictfp super switch synchronized this throw throws transient try void volatile while String List Map System"
+        }
+        "C" | "CPP" => {
+            "alignas auto bool break case catch char class const constexpr continue default delete do double else enum explicit extern false float for friend if inline int long namespace new nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while include printf size_t"
+        }
+        "HTML" => {
+            "html head body meta title style link script main header footer section article aside nav div span h1 h2 h3 h4 h5 h6 p a img source picture video ul ol li table tr th td form label input textarea button select option details summary canvas svg template slot class id href src alt name type role placeholder disabled required tabindex"
+        }
+        "CSS" => {
+            "align-items animation background background-color border border-radius box-shadow box-sizing color cursor display flex flex-direction flex-wrap font-family font-size font-weight gap grid grid-template-columns height justify-content left line-height margin margin-top max-width min-height opacity overflow padding position right text-align text-decoration top transform transition width z-index"
+        }
+        "JSON" => "true false null",
+        "Bash" => {
+            "case do done echo elif else esac eval exit export fi for function if in local printf read return set then trap until while"
+        }
         _ => "",
     }
 }
@@ -66,31 +82,28 @@ fn snippet_items<'a>(
         .collect()
 }
 
-fn complete(
+pub(super) fn complete(
     v: &mut EditorState,
     lang: &str,
     registry: Option<&Registry>,
+    snippets: &mut snippets::Session,
+    automatic: bool,
     cx: &mut Context<EditorState>,
 ) {
     let cursor = v.cursor();
     let text = v.text();
-    let len: usize = text
-        .chars_at(cursor)
-        .reversed()
-        .take(96)
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .map(char::len_utf8)
-        .sum();
-    let prefix = text.slice(cursor - len..cursor).to_string();
+    let prefix = snippets::prefix(text, cursor, lang);
+    let len = prefix.len();
+    let radius = if automatic { 4096 } else { 32768 };
     // Search a bounded neighborhood even when editing a multi-megabyte file.
     let nearby: String = text
         .chars_at(cursor)
         .reversed()
-        .take(32768)
+        .take(radius)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .chain(text.chars_at(cursor).take(32768))
+        .chain(text.chars_at(cursor).take(radius))
         .collect();
     let terms = keywords(lang);
     let words: BTreeSet<_> = terms
@@ -103,14 +116,15 @@ fn complete(
                 && !w.starts_with(char::is_numeric)
         })
         .collect();
-    let mut items = snippet_items(
+    let mut items = snippets.items(lang, text, cursor, &prefix);
+    items.extend(snippet_items(
         text,
         cursor,
         &prefix,
         registry
             .into_iter()
             .flat_map(|registry| registry.snippets(lang)),
-    );
+    ));
     items.extend(words.into_iter().take(100).map(|w| CompletionItem {
         label: w.into(),
         kind: Some(if terms.split_whitespace().any(|k| k == w) {
@@ -207,13 +221,34 @@ fn next_match(text: &str, selections: &[(Range<usize>, bool)]) -> Option<Range<u
 
 impl ForgeShell {
     pub(super) fn edit_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.workspace.current() else {
+        let index = self.workspace.current_index();
+        let Some(tab) = self.workspace.tabs.get_mut(index) else {
             return;
         };
         let Some(state) = &tab.state else { return };
         let lang = tab.language();
         state.update(cx, |v, cx| match key {
-            "space" => complete(v, lang, self.ui.extensions.registry(), cx),
+            "space" => complete(
+                v,
+                lang,
+                self.ui.extensions.registry(),
+                &mut tab.snippets,
+                false,
+                cx,
+            ),
+            "all_matches" => {
+                let range = v.selected_range();
+                if !range.is_empty() {
+                    let text = v.value();
+                    let query = &text[range];
+                    let matches = text
+                        .match_indices(query)
+                        .take(2000)
+                        .map(|(i, _)| (i..i + query.len(), false))
+                        .collect();
+                    v.set_selections(matches, cx);
+                }
+            }
             "fold" => v.fold_all(cx),
             "unfold" => v.unfold_all(cx),
             "d" => {

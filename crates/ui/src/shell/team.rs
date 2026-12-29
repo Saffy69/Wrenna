@@ -143,9 +143,6 @@ impl Team {
     pub fn in_meeting(&self) -> bool {
         self.meeting.is_some()
     }
-    pub fn animated_lobby(&self) -> bool {
-        self.in_meeting() && self.location.session.is_none()
-    }
     fn target(&self, parent: Option<Uuid>) -> Target {
         Target {
             room: self.room,
@@ -413,6 +410,22 @@ impl Team {
 }
 
 impl ForgeShell {
+    pub(super) fn agent_team_draft(&mut self, text: String) -> Result<String, String> {
+        if self.team.location.session.is_some()
+            || self.team.location.archive
+            || self.team.location.shared
+            || self.team.room >= DIRECT
+        {
+            return Err("Open a local project channel first.".into());
+        }
+        let target = self.team.target(None);
+        self.team.insert(target, text);
+        Ok(format!(
+            "Prepared a draft in #{}. The user decides whether to send.",
+            ROOMS[self.team.room]
+        ))
+    }
+
     fn draft_selection(&mut self, target: Target, cx: &mut Context<Self>) {
         let selection = self.workspace.current().and_then(|tab| {
             let code = tab.state.as_ref()?.read(cx).selected_text();
@@ -888,22 +901,7 @@ impl ForgeShell {
             .items_center()
             .justify_center()
             .gap(u.p(16.))
-            .child(
-                row()
-                    .gap(u.p(18.))
-                    .child(
-                        div()
-                            .w(u.p(72.))
-                            .h(u.p(32.))
-                            .child(tools::spark(3, self.ui.tick, tint)),
-                    )
-                    .child(u.tile(if video { "video" } else { "phone" }, 66., tint))
-                    .child(div().w(u.p(72.)).h(u.p(32.)).child(tools::spark(
-                        4,
-                        self.ui.tick,
-                        tint,
-                    ))),
-            )
+            .child(u.tile(if video { "video" } else { "phone" }, 66., tint))
             .child(u.sub(format!(
                 "# {}    /    {}",
                 ROOMS[self.team.room],

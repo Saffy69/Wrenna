@@ -336,3 +336,41 @@ async fn a_revoked_authorization_invalidates_the_whole_snapshot() {
         GitHubError::InvalidSession
     );
 }
+
+#[tokio::test]
+async fn repository_scope_is_separate_and_requests_are_origin_bound() {
+    let api = fixture(|req| {
+        if req.url().host_str() == Some("github.com") {
+            let form = std::str::from_utf8(req.body().unwrap().as_bytes().unwrap()).unwrap();
+            assert_eq!(form, "client_id=Iv1.example&scope=repo");
+            return prompt();
+        }
+        assert_eq!(req.url().host_str(), Some("api.github.com"));
+        assert_eq!(req.headers()["authorization"], "Bearer fixture-only");
+        assert!(!req.url().as_str().contains("fixture-only"));
+        assert_eq!(req.method(), "POST");
+        assert_eq!(req.url().path(), "/repos/owner/project/pulls");
+        let body: serde_json::Value =
+            serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["head"], "feature/ui");
+        reply(201, json!({"title":"Update","number":27}))
+    });
+    api.begin_repository_sign_in("Iv1.example").await.unwrap();
+    let session = Session(Arc::new(SecretValue::new("fixture-only")));
+    let result = api
+        .repositories(
+            &session,
+            &RepositoryRequest {
+                operation: Operation::Pull,
+                repo: "owner/project".into(),
+                head: "feature/ui".into(),
+                base: "main".into(),
+                title: "Update".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result[0].key, "27");
+    assert!(result[0].pull);
+}

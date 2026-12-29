@@ -166,6 +166,9 @@ impl ForgeShell {
         let models = &self.ui.models;
         let chat = self.ui.chats.active();
         let prompt = &self.ui.prompt;
+        if chat.agent && self.workspace.root.is_none() {
+            return Err("Open a project before starting an agent.".into());
+        }
         if models.running() || chat.sample || prompt.text.trim_start().starts_with('/') {
             return Err("Start a new chat and enter a prompt to use this model.".into());
         }
@@ -295,8 +298,11 @@ impl ForgeShell {
             1 => "1 open buffer".into(),
             n => format!("{n} open buffers"),
         };
+        let agent = self.ui.chats.active().agent && !request.suggest_edit;
         let mode = if request.suggest_edit {
             "Suggest edit"
+        } else if agent {
+            "Agent"
         } else {
             "Chat"
         };
@@ -321,6 +327,9 @@ impl ForgeShell {
                 .text_color(u.text_primary),
             )
             .child(u.sub(format!("{attachments}   ·   {history}")).flex_none());
+        if agent {
+            details=details.child(options::detail(u,format!("Tools available for review • {}. Each action and result requires confirmation. The agent may send up to 24 follow-up requests and update its plan automatically.",self.ui.tool_summary())).text_color(u.ink()));
+        }
         for file in &request.documents {
             details = details.child(
                 row()

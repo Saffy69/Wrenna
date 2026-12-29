@@ -18,6 +18,7 @@ pub fn configured_client_id() -> Option<String> {
         .or_else(|| option_env!("FORGE_GITHUB_CLIENT_ID").map(str::to_owned))
         .map(|id| id.trim().to_owned())
         .filter(|id| !id.is_empty())
+        .or_else(|| Some("Ov23liN5gPtWRlLp8NZ8".to_owned()))
 }
 
 /// Opaque, process-local authorization. Drop all handles to sign out locally.
@@ -135,6 +136,15 @@ impl GitHub {
 
     /// Initiate only on user action. No OAuth scopes are requested (public data).
     pub async fn begin_sign_in(&self, client_id: &str) -> Result<DevicePrompt> {
+        self.begin_flow(client_id, false).await
+    }
+
+    /// Repository access is requested only from the dedicated consent action.
+    pub async fn begin_repository_sign_in(&self, client_id: &str) -> Result<DevicePrompt> {
+        self.begin_flow(client_id, true).await
+    }
+
+    async fn begin_flow(&self, client_id: &str, repository: bool) -> Result<DevicePrompt> {
         let id = client_id.trim();
         if !(6..=32).contains(&id.len())
             || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
@@ -142,9 +152,11 @@ impl GitHub {
             return Err(GitHubError::InvalidClient);
         }
         let start = Instant::now();
-        let reply = self
-            .cancellable(self.oauth(CODE_URL, &[("client_id", id)]))
-            .await?;
+        let mut form = vec![("client_id", id)];
+        if repository {
+            form.push(("scope", "repo"));
+        }
+        let reply = self.cancellable(self.oauth(CODE_URL, &form)).await?;
         let user_code = reply.user_code.ok_or(GitHubError::Response)?;
         let device_code = reply.device_code.ok_or(GitHubError::Response)?;
         if reply.error.is_some()

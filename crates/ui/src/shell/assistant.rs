@@ -1,6 +1,8 @@
 use super::*;
+mod agent;
 mod conversation;
 mod models;
+pub(super) use models::Setup;
 mod options;
 mod page;
 mod provider;

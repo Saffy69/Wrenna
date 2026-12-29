@@ -1,4 +1,25 @@
-use crate::{Completion, Error, Request, Result, protocol, valid_model};
+use crate::{
+    Completion, Error, Request, Result,
+    agent::{self, Access, Run, Step},
+    protocol, valid_model,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Protocol {
+    #[default]
+    OpenAi,
+    Anthropic,
+}
+impl Protocol {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::OpenAi => "chat/completions",
+            Self::Anthropic => "messages",
+        }
+    }
+}
 use reqwest::{
     Client, Response, StatusCode, Url,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
@@ -15,6 +36,8 @@ use std::{
 pub struct Provider {
     base: Url,
     local: bool,
+    protocol: Protocol,
+    endpoint: String,
     authorization: Option<HeaderValue>,
 }
 
@@ -45,7 +68,33 @@ impl Configured {
         model: Option<String>,
         token: Option<String>,
     ) -> Result<Self> {
+        Self::connect(Protocol::OpenAi, base, "chat/completions", model, token)
+    }
+
+    /// Relative paths only. No operation can switch origin or forward a
+    /// credential after a redirect. Tokens are never attached to a second base.
+    pub fn connect(
+        protocol: Protocol,
+        base: &str,
+        endpoint: &str,
+        model: Option<String>,
+        token: Option<String>,
+    ) -> Result<Self> {
         let mut provider = Provider::parse(base)?;
+        let path = endpoint.strip_prefix('/').unwrap_or(endpoint);
+        if path.len() > 512
+            || path.split('/').any(|segment| {
+                segment.is_empty()
+                    || matches!(segment, "." | "..")
+                    || !segment.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b':')
+                    })
+            })
+        {
+            return Err(Error::Endpoint);
+        }
+        provider.protocol = protocol;
+        provider.endpoint = path.into();
         if model.as_deref().is_some_and(|value| !valid_model(value)) {
             return Err(Error::Model);
         }
@@ -56,8 +105,11 @@ impl Configured {
             {
                 return Err(Error::Configuration);
             }
-            let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| Error::Configuration)?;
+            let credential = match protocol {
+                Protocol::OpenAi => format!("Bearer {token}"),
+                Protocol::Anthropic => token,
+            };
+            let mut value = HeaderValue::from_str(&credential).map_err(|_| Error::Configuration)?;
             value.set_sensitive(true);
             provider.authorization = Some(value);
         }
@@ -118,6 +170,8 @@ impl Provider {
         Ok(Self {
             base: url,
             local,
+            protocol: Protocol::OpenAi,
+            endpoint: Protocol::OpenAi.path().into(),
             authorization: None,
         })
     }
@@ -130,6 +184,15 @@ impl Provider {
         self.base.as_str().trim_end_matches('/')
     }
 
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+    pub fn destination(&self) -> String {
+        format!("{}/{}", self.base_url(), self.endpoint)
+    }
     pub fn has_key(&self) -> bool {
         self.authorization.is_some()
     }
@@ -156,17 +219,19 @@ impl Provider {
         builder.build().map_err(transport_error)
     }
 
-    fn request(
-        &self,
-        method: reqwest::Method,
-        path: &'static str,
-    ) -> Result<reqwest::RequestBuilder> {
+    fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder> {
         let request = self
             .client()?
             .request(method, format!("{}/{path}", self.base_url()));
-        Ok(match &self.authorization {
-            Some(value) => request.header(AUTHORIZATION, value.clone()),
-            None => request,
+        let request = if self.protocol == Protocol::Anthropic {
+            request.header("anthropic-version", "2023-06-01")
+        } else {
+            request
+        };
+        Ok(match (&self.authorization, self.protocol) {
+            (Some(value), Protocol::OpenAi) => request.header(AUTHORIZATION, value.clone()),
+            (Some(value), Protocol::Anthropic) => request.header("x-api-key", value.clone()),
+            (None, _) => request,
         })
     }
 
@@ -187,6 +252,33 @@ impl Provider {
         protocol::models(&data)
     }
 
+    async fn json_reply(&self, body: Vec<u8>, allowed: &[Access]) -> Result<Step> {
+        let request = self
+            .request(reqwest::Method::POST, &self.endpoint)?
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "application/json")
+            .body(body);
+        let mut response = response_status(request.send().await.map_err(transport_error)?)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if bytes.len() + chunk.len() > protocol::WIRE_LIMIT {
+                return Err(Error::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        agent::parse(self.protocol, &bytes, allowed)
+    }
+
+    pub async fn step(&self, run: &Run, allowed: &[Access]) -> Result<Step> {
+        let allowed = if run.count() >= agent::MAX_STEPS {
+            &[][..]
+        } else {
+            allowed
+        };
+        self.json_reply(run.body(self.protocol, allowed)?, allowed)
+            .await
+    }
+
     /// Dropping this future closes the transport, with no detached retry.
     /// The callback receives only incremental plain answer text. Proposed
     /// edits are withheld until a complete, valid suggestion is available.
@@ -196,8 +288,33 @@ impl Provider {
         mut on_text: impl FnMut(&str),
     ) -> Result<Completion> {
         let body = request.body()?;
+        if self.protocol == Protocol::Anthropic {
+            let initial: Value = serde_json::from_slice(&body).map_err(|_| Error::Response)?;
+            let mut messages = initial["messages"]
+                .as_array()
+                .cloned()
+                .ok_or(Error::Response)?;
+            let system = messages.remove(0)["content"]
+                .as_str()
+                .ok_or(Error::Response)?
+                .to_owned();
+            let request_body = agent::message_body(self.protocol, &request.model, system, messages);
+            let Step::Done(text) = self
+                .json_reply(
+                    serde_json::to_vec(&request_body).map_err(|_| Error::Response)?,
+                    &[],
+                )
+                .await?
+            else {
+                return Err(Error::Response);
+            };
+            if !request.suggest_edit {
+                on_text(&text);
+            }
+            return request.finish(text);
+        }
         let response = self
-            .request(reqwest::Method::POST, "chat/completions")?
+            .request(reqwest::Method::POST, &self.endpoint)?
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "text/event-stream, application/json")
             .body(body)
@@ -217,5 +334,58 @@ impl Provider {
             }
         }
         request.finish(decoder.finish(emit)?)
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    #[test]
+    fn custom_path_stays_on_origin_and_credentials_use_native_headers() {
+        for path in [
+            "https://other.test",
+            "//other.test",
+            "../v1",
+            "a/./b",
+            "messages?key=1",
+            "a%2fb",
+            "",
+        ] {
+            assert!(
+                Configured::connect(Protocol::OpenAi, "https://example.test", path, None, None)
+                    .is_err(),
+                "{path}"
+            );
+        }
+        for protocol in [Protocol::OpenAi, Protocol::Anthropic] {
+            let p = Configured::connect(
+                protocol,
+                "https://example.test/api/",
+                "/custom/messages",
+                None,
+                Some("secret".into()),
+            )
+            .unwrap()
+            .provider;
+            let request = p
+                .request(reqwest::Method::POST, p.endpoint())
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(
+                request.url().as_str(),
+                "https://example.test/api/custom/messages"
+            );
+            let headers = request.headers();
+            if protocol == Protocol::OpenAi {
+                assert_eq!(headers[AUTHORIZATION], "Bearer secret");
+                assert!(!headers.contains_key("x-api-key"));
+            } else {
+                assert_eq!(headers["x-api-key"], "secret");
+                assert!(!headers.contains_key(AUTHORIZATION));
+                assert_eq!(headers["anthropic-version"], "2023-06-01");
+            }
+            assert!(!format!("{headers:?}").contains("secret"));
+        }
     }
 }

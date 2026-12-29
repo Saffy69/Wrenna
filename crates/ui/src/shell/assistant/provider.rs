@@ -9,6 +9,7 @@ pub(super) enum Source {
     #[default]
     Offline,
     Ollama,
+    Manual,
     Launch,
 }
 
@@ -18,12 +19,13 @@ impl Source {
             Self::Offline => "Offline",
             Self::Ollama => "Ollama",
             Self::Launch => "Compatible API",
+            Self::Manual => "Configured API",
         }
     }
 
     fn load(self) -> Result<Option<Configured>, String> {
         match self {
-            Self::Offline => Ok(None),
+            Self::Offline | Self::Manual => Ok(None),
             Self::Ollama => Ok(Some(Configured { provider: Provider::ollama(), model: None })),
             Self::Launch => Configured::from_env()
                 .map_err(|error| error.to_string())?
@@ -52,9 +54,10 @@ pub(in crate::shell) struct Models {
     /// one. The new connection could be using another credential.
     pub(super) instance: Uuid,
     pub(super) ids: Vec<String>,
-    pub(super) issue: Option<String>,
+    pub(in crate::shell) issue: Option<String>,
     pub(super) status: Option<String>,
     pub(in crate::shell) pending: Option<sharing::Share>,
+    pub(super) agent: Option<agent::Agent>,
     discovery: Option<Job>,
     chat: Option<Job>,
 }
@@ -73,7 +76,7 @@ impl Models {
     }
 
     pub(super) fn running(&self) -> bool {
-        self.chat.is_some()
+        self.chat.is_some() || self.agent.is_some()
     }
 
     pub(in crate::shell) fn label(&self) -> &str {
@@ -81,7 +84,11 @@ impl Models {
     }
 
     pub(in crate::shell) fn summary(&self) -> &'static str {
-        if self.running() {
+        if self.agent.as_ref().is_some_and(|agent| agent.reviewing) {
+            "Awaiting your review"
+        } else if self.agent.is_some() {
+            "Agent working"
+        } else if self.running() {
             "Waiting for response"
         } else if self.discovering() {
             "Refreshing models…"
@@ -102,7 +109,7 @@ impl Models {
         match self.provider() {
             Some(p) => format!(
                 "{}  ·  {}  ·  {}",
-                p.base_url(),
+                p.destination(),
                 if p.is_local() { "Loopback" } else { "Remote" },
                 if p.has_key() {
                     "API key set"
@@ -165,7 +172,7 @@ impl Answer {
             .is_some_and(|info| matches!(info.state, State::Interrupted | State::Failed))
     }
 
-    fn finish_exchange(&mut self, state: State, message: &str) {
+    pub(super) fn finish_exchange(&mut self, state: State, message: &str) {
         if let Some(exchange) = &mut self.exchange {
             exchange.state = state;
             self.activity = format!("{}  ·  {message}", exchange.model);
@@ -189,9 +196,9 @@ impl Session {
         }
     }
 
-    pub(super) fn stop_chat(&mut self) {
+    pub(in crate::shell) fn stop_chat(&mut self) {
         self.models.pending = None;
-        if self.models.chat.take().is_some() {
+        if self.models.agent.take().is_some() || self.models.chat.take().is_some() {
             let chat = self.chats.active_mut();
             if let Some((_, answer)) = chat.turns.last_mut() {
                 answer.finish_exchange(State::Interrupted, "Stopped");
@@ -236,6 +243,10 @@ impl ForgeShell {
     }
 
     pub(super) fn start_chat(&mut self, share: sharing::Share, cx: &mut Context<Self>) {
+        if self.ui.chats.active().agent && !share.request.suggest_edit {
+            self.start_agent(share, cx);
+            return;
+        }
         let Some(provider) = self.ui.models.provider().cloned() else {
             return;
         };

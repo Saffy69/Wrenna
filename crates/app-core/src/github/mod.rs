@@ -2,6 +2,10 @@
 //! Anonymous lookups never read the keychain. Only SessionStore::save writes to it.
 mod auth;
 mod profile;
+mod repositories;
+mod transfer;
+pub use repositories::{Operation, RepositoryRequest, RepositoryRow};
+pub use transfer::{local_compare, local_history, origin, transfer};
 
 pub use auth::{DevicePrompt, Session, SessionStore, VERIFICATION_URL, configured_client_id};
 pub use profile::{Activity, ActivityKind, Profile, Repository, Source};
@@ -20,6 +24,10 @@ type Result<T> = std::result::Result<T, GitHubError>;
 pub enum GitHubError {
     #[error("Enter a GitHub username, for example octocat.")]
     InvalidUsername,
+    #[error("Check the repository, branch, issue number and required fields.")]
+    InvalidOperation,
+    #[error("GitHub could not apply this change. Refresh and check the details.")]
+    Conflict,
     #[error("Enter the public client ID of a GitHub app with device flow enabled.")]
     InvalidClient,
     #[error("Enable device flow in the GitHub app settings.")]
@@ -30,7 +38,7 @@ pub enum GitHubError {
     Expired,
     #[error("This GitHub session is no longer valid. Sign in again.")]
     InvalidSession,
-    #[error("GitHub could not find this profile.")]
+    #[error("GitHub could not find this resource or you do not have access.")]
     NotFound,
     #[error("GitHub is limiting requests. Try again later.")]
     RateLimited,
@@ -91,6 +99,14 @@ impl GitHub {
         let mut response = (self.send)(request).await.map_err(transport_error)?;
         match response.status() {
             StatusCode::OK => (),
+            StatusCode::CREATED | StatusCode::ACCEPTED | StatusCode::NO_CONTENT if !oauth => (),
+            StatusCode::CONFLICT
+            | StatusCode::UNPROCESSABLE_ENTITY
+            | StatusCode::METHOD_NOT_ALLOWED
+                if !oauth =>
+            {
+                return Err(GitHubError::Conflict);
+            }
             // OAuth can return the same structured error with HTTP 400 or 200.
             StatusCode::BAD_REQUEST if oauth => (),
             StatusCode::UNAUTHORIZED if oauth => return Err(GitHubError::InvalidClient),

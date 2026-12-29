@@ -1,5 +1,4 @@
 use super::*;
-use gpui::{PathBuilder, canvas, point};
 
 pub(super) const ACTIONS: [(&str, &str); 5] = [
     ("play", "Create New Mission"),
@@ -9,64 +8,6 @@ pub(super) const ACTIONS: [(&str, &str); 5] = [
     ("log", "View Logs"),
 ];
 
-const SERIES: [&[u8]; 6] = [
-    &[
-        2, 1, 4, 10, 7, 11, 10, 7, 3, 4, 7, 4, 5, 13, 14, 10, 6, 5, 7, 12, 7, 14, 8,
-    ],
-    &[
-        4, 3, 7, 12, 10, 6, 5, 3, 4, 9, 4, 7, 15, 14, 6, 5, 4, 7, 8, 16, 9, 17, 11,
-    ],
-    &[
-        6, 3, 7, 16, 14, 6, 2, 3, 8, 10, 4, 13, 6, 8, 14, 18, 8, 9, 14, 8,
-    ],
-    &[1, 1, 1, 4, 12, 12, 4, 2, 3, 6, 16, 17],
-    &[1, 1, 1, 1, 3, 4, 9, 15, 18, 14, 17, 20],
-    &[2, 2, 2, 2, 7, 16, 18, 16, 12, 14, 19, 18],
-];
-pub(super) fn spark(index: usize, tick: u32, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let data = SERIES[index];
-            let p = |i: usize| {
-                let v = data[i] as f32
-                    + if i == 0 || tick == 0 {
-                        0.
-                    } else {
-                        ((tick % 30) as f32 * 0.83 + i as f32).sin() * 1.1
-                    };
-                point(
-                    bounds.left() + bounds.size.width * (i as f32 / (data.len() - 1) as f32),
-                    bounds.bottom() - bounds.size.height * (v.clamp(1., 20.) / 21.),
-                )
-            };
-            for fill in [true, false] {
-                let mut b = if fill {
-                    PathBuilder::fill()
-                } else {
-                    PathBuilder::stroke(px(1.25))
-                };
-                b.move_to(p(0));
-                for i in 1..data.len() - 1 {
-                    b.curve_to(
-                        point((p(i).x + p(i + 1).x) * 0.5, (p(i).y + p(i + 1).y) * 0.5),
-                        p(i),
-                    )
-                }
-                b.line_to(p(data.len() - 1));
-                if fill {
-                    b.line_to(bounds.bottom_right());
-                    b.line_to(bounds.bottom_left());
-                    b.close()
-                }
-                if let Ok(path) = b.build() {
-                    window.paint_path(path, color.opacity(if fill { 0.105 } else { 0.87 }))
-                }
-            }
-        },
-    )
-    .size_full()
-}
 impl ForgeShell {
     pub(super) fn quick(&mut self, i: usize, cx: &mut Context<Self>) {
         match i {

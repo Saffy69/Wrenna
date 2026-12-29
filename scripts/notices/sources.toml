@@ -11,6 +11,8 @@
 # SeaHash includes Debian's exact debian/copyright file. Its attribution is
 # from the distributor, not a statement from upstream.
 [texts]
+winapi-mit = ["https://github.com/retep998/winapi-rs/blob/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT", "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b"]
+winapi-apache = ["https://github.com/retep998/winapi-rs/blob/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE", "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"]
 mit-terms = ["https://opensource.org/license/mit", "33f3c64eb004f1c13ae41c0c206c1a8d46597d4b5a00aae84940dbcb3cb59828"]
 seahash-debian = ["https://deb.debian.org/debian/pool/main/r/rust-seahash/rust-seahash_4.1.0-1.debian.tar.xz#debian/copyright", "268296361f3ec03e3dfb8a893c35318226119c818f5e8b7866d209e24beda60f"]
 accesskit-apache = ["LICENSE-APACHE", "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"]
@@ -41,6 +43,7 @@ tree-sitter-2014 = ["LICENSE", "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8db
 tree-sitter-2016 = ["LICENSE", "d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f"]
 tree-sitter-2017 = ["LICENSE", "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559"]
 tree-sitter-2018 = ["LICENSE", "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78"]
+tree-sitter-java = ["LICENSE", "52ed137b039cd9c46409bc22e89938af911c95b157feae2d040b51e6084369a7"]
 tree-sitter-markdown = ["LICENSE", "52ec8a1bf8256511e2a92613e0bb41ffefba3897f16fa958d7bb28c466dd4804"]
 tree-sitter-toml = ["LICENSE", "b727eee929bee836e8102cecf749a795b199f291b58c885bcd81cae727ac5a46"]
 xim-rs = ["LICENSE", "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"]
@@ -296,6 +299,12 @@ crates = ["tree-sitter-html-0.23.2"]
 texts = ["tree-sitter-2014"]
 
 [[source]]
+repository = "https://github.com/tree-sitter/tree-sitter-java"
+revision = "94703d5a6bed02b98e438d7cad1136c01a60ba2c"
+crates = ["tree-sitter-java-0.23.5"]
+texts = ["tree-sitter-java"]
+
+[[source]]
 repository = "https://github.com/tree-sitter/tree-sitter-javascript"
 revision = "3a837b6f3658ca3618f2022f8707e29739c91364"
 crates = ["tree-sitter-javascript-0.23.1"]
@@ -325,3 +334,11 @@ revision = "94b632aeac099031c373599313d5b5f0acbbaec0"
 crates = ["seahash-4.1.0"]
 texts = ["seahash-debian"]
 review = "seahash"
+
+# This import-library crate predates Cargo VCS metadata. Pin the tarball by
+# its full checksum and include both terms from the corresponding winapi tree.
+[[source]]
+repository = "https://github.com/retep998/winapi-rs"
+revision = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
+crates = ["winapi-x86_64-pc-windows-gnu-0.4.0"]
+texts = ["winapi-mit", "winapi-apache"]

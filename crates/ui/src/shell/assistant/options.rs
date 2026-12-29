@@ -1,6 +1,6 @@
 //! Assistant roles, local permissions and connection controls.
 use super::*;
-use forge_assistant::Role;
+use forge_assistant::{Protocol, Role};
 
 pub(in crate::shell) const AGENTS: [(&str, &str, &str); 3] = [
     (
@@ -36,6 +36,10 @@ pub(super) enum Item {
     Sessions,
     Tool(usize),
     Source(Source),
+    Configure(Protocol),
+    Subscription(bool),
+    Restore,
+    Forget,
     ChooseModel,
     Refresh,
     Cockpit,
@@ -48,16 +52,32 @@ const AGENT_ITEMS: &[Item] = &[
     Item::Agent(2),
     Item::Sessions,
 ];
-const TOOL_ITEMS: &[Item] = &[Item::Tool(0), Item::Tool(1)];
+const TOOL_ITEMS: &[Item] = &[
+    Item::Tool(0),
+    Item::Tool(1),
+    Item::Tool(2),
+    Item::Tool(3),
+    Item::Tool(4),
+    Item::Tool(5),
+    Item::Tool(6),
+    Item::Tool(7),
+    Item::Tool(8),
+    Item::Tool(9),
+];
 const MODEL_ITEMS: &[Item] = &[
     Item::Source(Source::Offline),
+    Item::Configure(Protocol::OpenAi),
+    Item::Configure(Protocol::Anthropic),
     Item::Source(Source::Ollama),
     Item::Source(Source::Launch),
     Item::ChooseModel,
     Item::Refresh,
+    Item::Restore,
+    Item::Forget,
+    Item::Subscription(false),
+    Item::Subscription(true),
     Item::Cockpit,
 ];
-
 impl Session {
     pub(super) fn option_items(&self) -> &'static [Item] {
         if self.last_view == Some(View::ModelCockpit) || self.assistant == 3 {
@@ -66,8 +86,14 @@ impl Session {
             } else {
                 &[
                     Item::Source(Source::Offline),
+                    Item::Configure(Protocol::OpenAi),
+                    Item::Configure(Protocol::Anthropic),
                     Item::Source(Source::Ollama),
                     Item::Source(Source::Launch),
+                    Item::Restore,
+                    Item::Forget,
+                    Item::Subscription(false),
+                    Item::Subscription(true),
                     Item::Cockpit,
                 ]
             };
@@ -127,12 +153,16 @@ impl ForgeShell {
         match item {
             Item::Agent(i) => self.open(Some(Sheet::Agent(i))),
             Item::Sessions => self.open(Some(Sheet::Sessions)),
-            Item::Tool(i) => self.ui.permissions[i] = !self.ui.permissions[i],
+            Item::Tool(i) => self.ui.toggle_tool(i),
             Item::Source(source) => {
                 if self.ui.models.source != source || self.ui.models.issue.is_some() {
                     self.ui.activate_provider(source);
                 }
             }
+            Item::Configure(protocol) => self.configure_provider(protocol),
+            Item::Restore => self.keychain_action(models::Vault::Load, cx),
+            Item::Forget => self.keychain_action(models::Vault::Forget, cx),
+            Item::Subscription(claude) => self.launch_subscription(claude, cx),
             Item::ChooseModel => self.open(Some(Sheet::ModelId)),
             Item::Refresh => self.refresh_models(cx),
             Item::Cockpit if self.ui.last_view == Some(View::ModelCockpit) => {
@@ -193,12 +223,12 @@ impl ForgeShell {
         let scroll = &book.options_scroll;
         let (title, subtitle) = match page {
             1 => (
-                "Agent roles",
-                "Choose how the model should help. Each role starts a new chat with an editable draft.",
+                "Agents",
+                "Start with a role and an editable goal. Follow the plan and approve tools as the agent works.",
             ),
             2 => (
                 "Tool permissions",
-                "These permissions apply across projects until you quit. Models cannot run commands or browse your workspace.",
+                "Each action needs your approval. Changing access stops a running agent. Additional permissions reset when you switch projects.",
             ),
             _ => unreachable!(),
         };
@@ -286,18 +316,10 @@ impl ForgeShell {
                 });
             let (icon, name, description) = match item {
                 Item::Agent(i) => (["agent0", "agent1", "agent2"][i], AGENTS[i].0, AGENTS[i].1),
-                Item::Tool(i) => [
-                    (
-                        "doc",
-                        "Read files",
-                        "Attach open text tabs, use /outline, open source links and check edits.",
-                    ),
-                    (
-                        "editor",
-                        "Edit files",
-                        "Apply or undo reviewed changes without saving.",
-                    ),
-                ][i],
+                Item::Tool(i) => {
+                    let (icon, title, detail, _) = agent::TOOLS[i];
+                    (icon, title, detail)
+                }
                 Item::Sessions => {
                     let label = "View agent sessions";
                     body = body.child(
@@ -314,7 +336,12 @@ impl ForgeShell {
                 }
                 _ => unreachable!(),
             };
-            let tone = u.active();
+            let tone = match item {
+                Item::Agent(1) | Item::Tool(3 | 4) => u.status_success,
+                Item::Agent(2) | Item::Tool(7..=9) => u.violet(),
+                Item::Tool(2 | 6) => u.status_warning,
+                _ => u.active(),
+            };
             let mut entry = hit
                 .aria_label(name)
                 .when(!tiny, |d| {
@@ -344,7 +371,7 @@ impl ForgeShell {
             entry = match item {
                 Item::Agent(_) => entry.child(u.icon("right", 14.)),
                 Item::Tool(i) => {
-                    let on = self.ui.permissions[i];
+                    let on = self.ui.tool_enabled(i);
                     entry
                         .aria_selected(on)
                         .aria_value(if on { "Enabled" } else { "Disabled" })
@@ -352,8 +379,8 @@ impl ForgeShell {
                 }
                 _ => unreachable!(),
             };
-            let first = index == 0;
-            let last = if page == 2 { index == 1 } else { index == 2 };
+            let first = page == 1 || matches!(index, 0 | 3 | 5 | 7);
+            let last = page == 1 || matches!(index, 2 | 4 | 6 | 9);
             let group_row = col()
                 .flex_none()
                 .px(u.p(4.))
@@ -366,7 +393,36 @@ impl ForgeShell {
                 })
                 .when(last, |d| d.rounded_b(u.p(13.)).border_b_1().pb(u.p(4.)))
                 .child(entry);
-            body = body.child(group_row);
+            let group = if page == 2 {
+                match index {
+                    0 => Some("Workspace"),
+                    3 => Some("Local Git"),
+                    5 => Some("GitHub"),
+                    7 => Some("Project and team"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            body = body.child(
+                col()
+                    .flex_none()
+                    .when_some(group, |d, name| {
+                        d.child(
+                            u.label(name, 12., u.text_secondary)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .mt(u.p(12.))
+                                .mb(u.p(7.)),
+                        )
+                    })
+                    .when(page == 1, |d| {
+                        d.mb(u.p(10.))
+                            .border_l_2()
+                            .border_color(tone.opacity(0.68))
+                            .pl(u.p(8.))
+                    })
+                    .child(group_row),
+            );
         }
         row()
             .flex_1()

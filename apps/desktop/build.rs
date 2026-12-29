@@ -1,14 +1,12 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_resources();
     }
 }
 
-// Native Windows builds use the same artwork and Cargo version as the other
+// Windows builds use the same artwork and Cargo version as the other
 // platforms. Keep the generated .ico and version information in OUT_DIR.
-#[cfg(windows)]
 fn embed_windows_resources() {
     use image::{
         ExtendedColorType,

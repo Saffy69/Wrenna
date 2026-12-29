@@ -1,21 +1,21 @@
-name: Publish Wrenna 1.0.0
+name: Publish Wrenna 1.1.0
 
-# This release is triggered only by the maintainer's explicit v1.0.0 tag.
+# This release is triggered only by the maintainer's explicit v1.1.0 tag.
 on:
   push:
-    tags: [v1.0.0]
+    tags: [v1.1.0]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-v1.0.0
+  group: release-v1.1.0
 
 jobs:
   publish:
     name: Publish verified main packages
     # The repository ID stays with Saffy69/Wrenna across renames and excludes forks.
-    if: github.repository_id == '1504500637' && github.ref == 'refs/tags/v1.0.0' && !github.event.deleted
+    if: github.repository_id == '1504500637' && github.ref == 'refs/tags/v1.1.0' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -45,9 +45,9 @@ jobs:
         run: |
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'wrenna-*-test-*' --dir incoming
           python3 -B scripts/release_assets.py incoming release "$GITHUB_REF_NAME" "$GITHUB_SHA"
-      - name: Publish the six native packages, sidecars and checksum manifest
+      - name: Publish the six native archives and four installers, sidecars and checksum manifest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title 'Wrenna 1.0.0' --notes-file docs/releases/1.0.0.md --latest
+            --verify-tag --title 'Wrenna 1.1.0' --notes-file docs/releases/1.1.0.md --latest

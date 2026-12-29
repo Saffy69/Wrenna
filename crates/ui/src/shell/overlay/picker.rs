@@ -137,6 +137,8 @@ impl ForgeShell {
             LiveSessions,
             Sessions,
             Profile,
+            Map,
+            Hub,
             Pro,
             GitStatus,
             Branch,
@@ -167,6 +169,14 @@ impl ForgeShell {
                 NewFile => ("new file editor.new", Some("ctrl-n")),
                 Run => ("terminal", None),
                 GitStatus => ("source control", None),
+                Map => (
+                    "mind map diagram visual workflow architecture state variables symbols",
+                    None,
+                ),
+                Hub => (
+                    "github repositories branch history clone fetch pull push issues compare review",
+                    None,
+                ),
                 Branch => ("git create switch", None),
                 Commit => ("git staged changes", None),
                 _ => ("", None),
@@ -318,6 +328,8 @@ impl ForgeShell {
                 self.show_sessions(cx);
             }
             ChoiceAction::Open(GitStatus) => self.git_status(cx),
+            ChoiceAction::Open(Map) => self.open_map(cx),
+            ChoiceAction::Open(Hub) => self.show_hub(cx),
             ChoiceAction::Open(sheet @ (Branch | Commit)) => self.start_git_review(sheet, cx),
             ChoiceAction::Open(sheet) => self.open(Some(sheet)),
             ChoiceAction::Match(path, position) => {
@@ -468,7 +480,10 @@ impl ForgeShell {
 
     fn picker_message(&self, sheet: Sheet) -> &str {
         match sheet {
-            SearchProject if self.workspace.root.is_none() => {
+            SearchProject if self.workspace.root.is_none() && !self.workspace.compass => {
+                "Open a project to search saved files"
+            }
+            SearchProject if self.workspace.compass => {
                 if self.ui.search.busy {
                     "Searching Compass…"
                 } else if self.ui.search.completed {

@@ -35,6 +35,7 @@ pub(super) struct Entry {
     key: String,
     pub problem: bool,
     end_line: u32,
+    pub(super) source_range: std::ops::Range<usize>,
 }
 impl Entry {
     fn file(path: PathBuf) -> Self {
@@ -46,6 +47,7 @@ impl Entry {
             target: Destination::File(path),
             problem: false,
             end_line: 0,
+            source_range: 0..0,
         }
     }
 }
@@ -179,7 +181,21 @@ fn symbols(
                 .child_by_field_name("declarator")
                 .and_then(|n| n.child_by_field_name("declarator"));
         }
-        let symbol = kind(node.kind()).zip(name);
+        let symbol = match node.kind() {
+            "element" | "script_element" | "style_element" if lang == "HTML" => node
+                .named_child(0)
+                .and_then(|tag| tag.named_child(0))
+                .map(|n| ("Element", n)),
+            "rule_set" if lang == "CSS" => node.named_child(0).map(|n| ("Selector", n)),
+            "pair" if lang == "JSON" => node.child_by_field_name("key").map(|n| ("Property", n)),
+            "assignment" if lang == "Python" => {
+                node.child_by_field_name("left").map(|n| ("Variable", n))
+            }
+            "let_declaration" if lang == "Rust" => {
+                node.child_by_field_name("pattern").map(|n| ("Variable", n))
+            }
+            _ => kind(node.kind()).zip(name),
+        };
         if issue || symbol.is_some() {
             let (category, token) = symbol.unwrap_or(("Syntax", node));
             let pos = text.offset_to_position(token.start_byte());
@@ -215,6 +231,7 @@ fn symbols(
                 target: Destination::Code(pos),
                 problem: issue,
                 end_line: node.end_position().row as u32,
+                source_range: node.byte_range(),
             });
         }
         if cursor.goto_first_child() {
@@ -251,7 +268,7 @@ impl ForgeShell {
         let snapshot = current
             .as_ref()
             .map(|(lang, state)| (*lang, state.read(cx).text().clone()));
-        let sample: Vec<_> = if root.is_none() {
+        let sample: Vec<_> = if self.workspace.compass {
             editor::sample_files()
                 .map(|(path, _)| Entry::file(path.to_owned()))
                 .collect()
@@ -531,5 +548,26 @@ mod tests {
                 .iter()
                 .any(|i| i.label == "run" && i.detail.ends_with("Ln 2"))
         );
+    }
+}
+
+#[cfg(test)]
+mod language_coverage {
+    use super::*;
+    #[test]
+    fn web_java_and_structured_files_have_real_outlines() {
+        for (lang, source, label) in [
+            ("HTML", "<main><p>Hello</p></main>", "main"),
+            ("CSS", "body { color: red; }", "body"),
+            ("Java", "class Application { void greet() {} }", "greet"),
+            ("JSON", r#"{"name":"test"}"#, r#""name""#),
+            ("Python", "count = 0", "count"),
+            ("Rust", "fn main() { let n = 2; }", "n"),
+        ] {
+            let (items, issues) =
+                symbols(lang, &Rope::from(source), &AtomicBool::new(false)).unwrap();
+            assert!(issues.is_empty(), "{lang}");
+            assert!(items.iter().any(|e| e.label == label), "{lang}: {label}");
+        }
     }
 }

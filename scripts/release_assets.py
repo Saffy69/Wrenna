@@ -10,6 +10,7 @@ import tomllib
 import zipfile
 from pathlib import Path
 
+from installers import suffix, verify_installer
 from package import GUIDES, ROOT, TARGETS, matches_target, package_layout
 from package_archive import checksums, sha256
 from package_licenses import ASSET_LICENSES
@@ -106,10 +107,20 @@ def collect(incoming, dest, tag, revision):
         stem = f"wrenna-{version}-{platform}"
         archive = folder / (stem + (".tar.gz" if platform.startswith("linux-") else ".zip"))
         sidecar = folder / (archive.name + ".sha256")
-        if set(folder.iterdir()) != {archive, sidecar} or not all(
-            f.is_file() and not f.is_symlink() for f in (archive, sidecar)
+        expected = {archive, sidecar}
+        if suffix(platform):
+            installer = folder / (stem + suffix(platform))
+            installer_hash = folder / (installer.name + ".sha256")
+            expected.update((installer, installer_hash))
+        if set(folder.iterdir()) != expected or not all(
+            f.is_file() and not f.is_symlink() for f in expected
         ):
-            raise ValueError(f"Expected only the package and checksum for {platform}")
+            raise ValueError(f"Expected only the packages and checksums for {platform}")
+        if suffix(platform):
+            if checksums(folder, [installer.name]) != installer_hash.read_bytes():
+                raise ValueError(f"Incorrect installer checksum for {platform}")
+            verify_installer(installer, platform)
+            assets.extend((installer, installer_hash))
         if checksums(folder, [archive.name]) != sidecar.read_bytes():
             raise ValueError(f"Incorrect checksum for {platform}")
         details = verify_payload(archive, stem, platform)

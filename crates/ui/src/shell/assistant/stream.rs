@@ -694,9 +694,11 @@ impl ForgeShell {
         let mut message = message.clone();
         message.suggest_edit = answer.exchange.as_ref().is_some_and(|e| e.edit);
         let role = self.ui.chats.active().role;
+        let agent = self.ui.chats.active().agent;
         if self.ui.prompt.ready() || !self.ui.prompt.text.is_empty() {
             self.ui.create_chat();
             self.ui.chats.active_mut().role = role;
+            self.ui.chats.active_mut().agent = agent;
         }
         self.ui.prompt = message;
         self.ui.composer = None;
@@ -1025,6 +1027,25 @@ impl ForgeShell {
         } else if example {
             answer = answer.child(u.sub("Sierra example"));
         }
+        if let Some(plan) = &a.plan {
+            answer = answer.child(
+                col()
+                    .gap(u.p(7.))
+                    .p(u.p(12.))
+                    .rounded(u.p(11.))
+                    .bg(u.bg_surface)
+                    .child(
+                        row()
+                            .gap(u.p(8.))
+                            .child(u.mark("plan", 16., u.active()))
+                            .child(
+                                u.label("Plan", 13., u.ink())
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                    )
+                    .child(options::detail(u, plan.clone())),
+            );
+        }
         if !a.text.is_empty() {
             answer = if a.exchange.is_some() {
                 answer.child(a.response(u, i, full, cx))
@@ -1083,6 +1104,9 @@ impl ForgeShell {
                 )
             }
             answer = answer.child(table);
+        }
+        if let Some(card) = self.agent_card(u, i, cx) {
+            answer = answer.child(card);
         }
         if let Some((file, start, end)) = &a.source {
             let path = file.clone();

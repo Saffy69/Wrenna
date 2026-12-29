@@ -6,6 +6,7 @@ use std::cmp::Reverse;
 #[derive(Default)]
 pub(super) struct Answer {
     pub activity: String,
+    pub plan: Option<String>,
     pub exchange: Option<provider::Exchange>,
     pub failure: Option<String>,
     pub page: usize,
@@ -73,6 +74,9 @@ impl Chat {
 impl Answer {
     pub fn copy_text(&self) -> String {
         let mut text = self.text.clone();
+        if let Some(plan) = &self.plan {
+            text.push_str(&format!("\nPlan\n{plan}"));
+        }
         for (name, value) in &self.lines {
             text.push_str(&format!("\n{name}   {value}"));
         }
@@ -482,6 +486,12 @@ impl ForgeShell {
             }
             _ if self.ui.chats.active().sample && self.ui.models.source != Source::Offline => {
                 self.ui.chats.notice = Some("This example stays offline. Start a new chat with Ctrl N to use your model.".into());
+                return;
+            }
+            _ if self.ui.chats.active().agent => {
+                self.ui.assistant_mode(3);
+                self.ui.models.status = Some("Choose a model that supports tool calls. Your agent draft is still in Chat.".into());
+                cx.notify();
                 return;
             }
             _ => Answer {

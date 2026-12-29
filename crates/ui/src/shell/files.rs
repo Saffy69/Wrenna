@@ -90,7 +90,12 @@ fn export_copy(path: &Path, text: &str) -> io::Result<()> {
     write_file(&canonical, Path::new(path.file_name().unwrap()), None, text)
 }
 
-fn write_file(root: &Path, relative: &Path, base: Option<&str>, text: &str) -> io::Result<()> {
+pub(super) fn write_file(
+    root: &Path,
+    relative: &Path,
+    base: Option<&str>,
+    text: &str,
+) -> io::Result<()> {
     if !has_file_name(relative)
         || !relative
             .components()
@@ -218,7 +223,7 @@ pub(super) fn walk(root: &Path) -> ignore::Walk {
         })
         .build()
 }
-fn search(
+pub(super) fn search(
     files: impl Iterator<Item = (PathBuf, String)>,
     query: &str,
     cancel: &std::sync::atomic::AtomicBool,
@@ -258,7 +263,7 @@ impl ForgeShell {
         let root = self.workspace.root.clone();
         // Compass has no disk backing. Include collapsed files and current
         // edits without consulting a previously opened project's directory.
-        let sample = root.is_none().then(|| {
+        let sample = self.workspace.compass.then(|| {
             editor::sample_files()
                 .map(|(path, original)| {
                     let snapshot = self

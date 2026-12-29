@@ -8,9 +8,12 @@ use std::{
     time::Instant,
 };
 
+mod agent;
+pub(super) use agent::git_tool;
 mod history;
 mod repository;
 mod source_control;
+mod terminal;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -38,6 +41,7 @@ pub(super) fn quiet_command(program: &str) -> Command {
 pub(super) enum Dock {
     #[default]
     Terminal,
+    Tasks,
     Problems,
     Changes,
 }
@@ -52,6 +56,7 @@ pub(super) struct ProjectTools {
     reading: Option<Arc<()>>,
     pub status: String,
     output: Option<CommandOutput>,
+    terminals: terminal::Terminals,
     pub running: Option<Arc<AtomicBool>>,
     scroll: gpui::UniformListScrollHandle,
     focus_input: bool,
@@ -405,11 +410,21 @@ impl ForgeShell {
             self.ui.search = Default::default();
             self.ui.slide = 0;
             self.ui.dock = Dock::Terminal;
+            self.ui.hub = Default::default();
+            self.ui.map = Default::default();
+            self.ui.tool_access = [false; 8];
+            self.ui.permissions[1] = false;
             self.ui.outline = Default::default();
             self.refresh_git(cx);
         }
     }
     pub(super) fn project_command(&mut self, cmd: String, cx: &mut Context<Self>) {
+        self.start_project_task(cmd, true, cx);
+    }
+
+    // Agent output still streams into Tasks, but keep its approval conversation
+    // visible. Switching workspaces here can strand the next sharing decision.
+    pub(super) fn start_project_task(&mut self, cmd: String, reveal: bool, cx: &mut Context<Self>) {
         let Some(root) = self.workspace.root.clone() else {
             return;
         };
@@ -420,8 +435,10 @@ impl ForgeShell {
         if self.project.running.is_some() {
             return;
         }
-        self.open(None);
-        self.show_tools(Dock::Terminal, cx);
+        if reveal {
+            self.open(None);
+            self.show_tools(Dock::Tasks, cx);
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let latest = Arc::new(Mutex::new(None));
@@ -469,7 +486,11 @@ impl ForgeShell {
                         }
                         if done {
                             s.project.running = None;
-                            s.workspace.refresh();
+                            if let Some(log) = &s.project.output {
+                                let result = format!("{:?}\n{}", log.state, log.text);
+                                s.agent_command_complete(&stop, result, cx);
+                            }
+                            s.workspace.refresh_after_git();
                             s.refresh_git(cx);
                         }
                         cx.notify();
@@ -701,6 +722,9 @@ impl ForgeShell {
                         .child(u.title(self.branch_name()).text_ellipsis_middle())
                         .child(space())
                         .child(
+                            u.hit("repository-hub",cx,Self::show_hub).px(u.p(9.)).h(u.p(28.)).bg(u.select()).child(u.label("GitHub · History",13.,u.active())),
+                        )
+                        .child(
                             u.button("git-refresh", "refresh", cx, Self::refresh_git)
                                 .tooltip(u.hint("Refresh Git status")),
                         ),
@@ -737,10 +761,12 @@ impl ForgeShell {
     }
 
     pub(super) fn terminal_focused(&self, window: &Window, cx: &App) -> bool {
-        self.project
-            .input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        self.project.terminals.focused(window, cx)
+            || self
+                .project
+                .input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub(super) fn prepare_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -921,6 +947,7 @@ impl ForgeShell {
             .gap(u.p(3.));
         for (tab, label, count) in [
             (Dock::Terminal, "Terminal", 0),
+            (Dock::Tasks, "Tasks", usize::from(t.running.is_some())),
             (
                 Dock::Problems,
                 "Problems",
@@ -957,7 +984,8 @@ impl ForgeShell {
         }
         controls = controls.child(space());
         let body = match selected {
-            Dock::Terminal => {
+            Dock::Terminal => self.terminal_view(u, cx),
+            Dock::Tasks => {
                 let running = t.running.is_some();
                 if let Some(log) = &t.output {
                     let (label, tint) = log.status(u);

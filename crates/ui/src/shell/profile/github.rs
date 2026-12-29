@@ -138,9 +138,25 @@ impl ForgeShell {
         if self.profile.snapshot.is_some() {
             return;
         }
+        self.device_flow(id, false, cx);
+    }
+    pub(super) fn start_repository_flow(&mut self, id: String, cx: &mut Context<Self>) {
+        self.profile.replace(None);
+        self.ui.stop_chat();
+        self.ui.hub = Default::default();
+        self.device_flow(id, true, cx);
+    }
+    fn device_flow(&mut self, id: String, repositories: bool, cx: &mut Context<Self>) {
         self.github_job(
             Request::Code,
-            move |cancel| async move { GitHub::new(cancel)?.begin_sign_in(&id).await },
+            move |cancel| async move {
+                let api = GitHub::new(cancel)?;
+                if repositories {
+                    api.begin_repository_sign_in(&id).await
+                } else {
+                    api.begin_sign_in(&id).await
+                }
+            },
             |s, prompt, cx| {
                 let code = Prompt {
                     code: prompt.user_code().to_string(),
@@ -232,6 +248,8 @@ impl ForgeShell {
     }
 
     pub(super) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.ui.stop_chat();
+        self.ui.hub = Default::default();
         let forget = self.profile.leave_account();
         self.profile_page(Page::Workspace);
         if forget {

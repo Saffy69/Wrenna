@@ -1,6 +1,8 @@
 //! A window-local account. Project and collaboration identities are independent.
 mod activity;
 mod github;
+mod hub;
+pub(super) use hub::Hub;
 mod view;
 
 use super::*;
@@ -66,6 +68,7 @@ enum Action {
     Input,
     Submit,
     SignIn,
+    Repositories,
     AppSettings,
     Cancel,
     Verify,
@@ -319,6 +322,7 @@ impl ForgeShell {
                 }
             }
             Action::AppSettings => cx.open_url("https://github.com/settings/developers"),
+            Action::Repositories => self.show_hub(cx),
             Action::SignIn => {
                 if let Some(id) = api::configured_client_id() {
                     self.profile_page(Page::GitHub);

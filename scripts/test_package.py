@@ -20,6 +20,22 @@ from package_archive import checksums, extract_verified, make_archive, sha256, w
 from package_licenses import crate_notices
 
 
+class WindowsIconTests(unittest.TestCase):
+    def test_cargo_build_layouts_and_stale_artwork(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "wrenna.exe"
+            with self.assertRaisesRegex(ValueError, "--icon"):
+                package.windows_icon(binary)
+            for folder in ["forge-desktop/0123", "forge-desktop-4567"]:
+                icon = binary.parent / "build" / folder / "out/wrenna.ico"
+                icon.parent.mkdir(parents=True)
+                icon.write_bytes(b"artwork")
+                self.assertEqual(package.windows_icon(binary).read_bytes(), b"artwork")
+            icon.write_bytes(b"different artwork")
+            with self.assertRaisesRegex(ValueError, "--icon"):
+                package.windows_icon(binary)
+
+
 def native_header(platform):
     system, cpu = platform.split("-")
     if system == "linux":

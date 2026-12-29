@@ -10,6 +10,7 @@ import tempfile
 import tomllib
 import unittest
 
+from installers import suffix as installer_suffix
 from package import GUIDES, ROOT, TARGETS, package_layout
 from package_archive import checksums, make_archive, sha256, write_archive
 from package_licenses import ASSET_LICENSES
@@ -28,6 +29,7 @@ class PromotionTests(unittest.TestCase):
         self.tag = f"v{self.version}"
         self.sha = "2" * 40
         self.packages = {}
+        self.installers = {}
         self.staging = {}
         lock = sha256(ROOT / "Cargo.lock")
         toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
@@ -57,6 +59,12 @@ class PromotionTests(unittest.TestCase):
             make_archive(archive, root, executable, files, home / (root.name + "-check"))
             self.packages[platform] = archive
             self.staging[platform] = root
+            if ext := installer_suffix(platform):
+                asset = folder / (root.name + ext)
+                sample = b"MZ\xef\xbe\xad\xdeNullsoftInst" if ext == ".exe" else b"koly" + bytes(508)
+                asset.write_bytes(sample)
+                (folder / (asset.name + ".sha256")).write_bytes(checksums(folder, [asset.name]))
+                self.installers[platform] = asset
 
     def rewrite(self, platform, operation):
         archive = self.packages[platform]
@@ -69,10 +77,10 @@ class PromotionTests(unittest.TestCase):
     def test_promote_only_verified_payloads(self):
         with redirect_stdout(io.StringIO()):
             collect(self.incoming, self.dest, self.tag, self.sha)
-        names = [p.name for p in self.packages.values()]
+        names = [p.name for p in (*self.packages.values(), *self.installers.values())]
         self.assertEqual((self.dest / "SHA256SUMS").read_bytes(), checksums(self.dest, names))
-        self.assertEqual(len(list(self.dest.iterdir())), 2 * len(TARGETS) + 1)
-        for package in self.packages.values():
+        self.assertEqual(len(list(self.dest.iterdir())), 2 * (len(TARGETS) + 4) + 1)
+        for package in (*self.packages.values(), *self.installers.values()):
             self.assertEqual((self.dest / package.name).read_bytes(), package.read_bytes())
 
     def test_public_download_links_match_the_packages(self):
@@ -81,12 +89,28 @@ class PromotionTests(unittest.TestCase):
         if os.environ.get("GITHUB_REPOSITORY_ID") == "1504500637":
             self.assertEqual(os.environ["GITHUB_REPOSITORY"], repository)
         prefix = f"https://github.com/{repository}/releases/download/{self.tag}/"
-        expected = [prefix + path.name for path in self.packages.values()] + [prefix + "SHA256SUMS"]
+        expected = [prefix + path.name for path in (*self.packages.values(), *self.installers.values())] + [prefix + "SHA256SUMS"]
         for guide in ("README.md", f"docs/releases/{self.version}.md"):
             with self.subTest(guide=guide):
                 text = (ROOT / guide).read_text(encoding="utf-8")
                 urls = re.findall(r"\]\((https://github\.com/[^/]+/[^/]+/releases/download/[^)]+)\)", text)
                 self.assertCountEqual(urls, expected)
+
+    def test_reject_changed_installer_or_missing_installer(self):
+        for item in self.installers.values():
+            original = item.read_bytes()
+            sidecar = item.with_name(item.name + ".sha256")
+            item.write_bytes(b"unexpected")
+            with self.assertRaisesRegex(ValueError, "installer checksum"):
+                collect(self.incoming, self.dest, self.tag, self.sha)
+            sidecar.write_bytes(checksums(item.parent, [item.name]))
+            with self.assertRaisesRegex(ValueError, "installer format"):
+                collect(self.incoming, self.dest, self.tag, self.sha)
+            item.unlink()
+            with self.assertRaisesRegex(ValueError, "packages and checksums"):
+                collect(self.incoming, self.dest, self.tag, self.sha)
+            item.write_bytes(original)
+            sidecar.write_bytes(checksums(item.parent, [item.name]))
 
     def test_reject_changed_source_or_tag(self):
         with self.assertRaisesRegex(ValueError, "Tag"):

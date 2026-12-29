@@ -13,6 +13,7 @@ import sys
 import tempfile
 import tomllib
 
+from installers import make_installer, sign_windows, suffix, test_windows_install
 from package_archive import make_archive, sha256
 from package_licenses import ASSET_LICENSES, write_licenses
 
@@ -159,8 +160,11 @@ def mac_bundle(root, binary, version):
             name = icons / f"icon_{size}x{size}{suffix}.png"
             run_text("sips", "-z", pixels, pixels, BRAND, "--out", name)
     run_text("iconutil", "-c", "icns", icons, "-o", contents / "Resources/Wrenna.icns")
-    # Ad hoc only. Sign the staged copy and verify the bundle again after extraction.
-    run_text("codesign", "--force", "--sign", "-", "--timestamp=none", app)
+    identity = os.getenv("WRENNA_MAC_SIGN_IDENTITY")
+    if identity:
+        run_text("codesign", "--force", "--options", "runtime", "--sign", identity, "--timestamp", app)
+    else:
+        run_text("codesign", "--force", "--sign", "-", "--timestamp=none", app)
     run_text("codesign", "--verify", "--strict", app)
 
 
@@ -178,9 +182,9 @@ def build_details(version, revision, target, binary):
         versions = re.findall(r"GLIBC_([0-9.]+)", elf)
         highest = max(versions, key=lambda v: tuple(map(int, v.split("."))))
         lines += ["", f"Highest glibc symbol version {highest}", "Direct dependencies", *libraries]
-    if "apple" in target:
+    if "apple" in target and not os.getenv("WRENNA_MAC_SIGN_IDENTITY"):
         lines.append("The app uses a local ad hoc signature. No Developer ID signing or notarization.")
-    if "windows" in target:
+    if "windows" in target and not os.getenv("WRENNA_WINDOWS_SIGN_SHA1"):
         lines.append("The Windows executable is unsigned.")
     return "\n".join(lines) + "\n"
 
@@ -196,7 +200,7 @@ def package_layout(platform):
 
 def stage(root, binary, target, version, revision):
     root.mkdir()
-    platform = TARGETS[target]
+    platform = "windows-x86_64" if target == "x86_64-pc-windows-gnu" else TARGETS[target]
     system = platform.split("-")[0]
     executable, files = package_layout(platform)
     for name in GUIDES:
@@ -208,6 +212,8 @@ def stage(root, binary, target, version, revision):
     else:
         shutil.copyfile(binary, root / executable)
         (root / executable).chmod(0o755)
+    if system == "windows":
+        sign_windows(root / executable)
     check_binary(root / executable, platform)
 
     details = build_details(version, revision, target, root / executable)
@@ -231,9 +237,25 @@ SHA256SUMS covers the files in this folder.
     return executable, files
 
 
+def windows_icon(binary):
+    """Accept Cargo's flat and package/hash build script layouts."""
+    build = binary.parent / "build"
+    candidates = [
+        icon for pattern in ("forge-desktop/*/out/wrenna.ico", "forge-desktop-*/out/wrenna.ico")
+        for icon in build.glob(pattern) if icon.is_file()
+    ]
+    if not candidates or len({sha256(icon) for icon in candidates}) != 1:
+        raise ValueError("Select a generated application icon with --icon")
+    return candidates[0]
+
+
 def package(args):
     target = re.search(r"^host: (\S+)$", run_text("rustc", "-vV"), re.M)[1]
-    if target not in TARGETS:
+    if getattr(args, "windows_gnu", False):
+        if not args.binary or args.smoke:
+            raise ValueError("Cross-packaging requires an explicit Windows binary and a native smoke test later")
+        target = "x86_64-pc-windows-gnu"
+    if target not in TARGETS and target != "x86_64-pc-windows-gnu":
         raise ValueError(f"Unsupported Rust host {target}")
     with (ROOT / "Cargo.toml").open("rb") as stream:
         version = tomllib.load(stream)["workspace"]["package"]["version"]
@@ -241,7 +263,7 @@ def package(args):
         raise ValueError("Expected a numeric major.minor.patch release version")
     if args.revision and not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         raise ValueError("Expected a full Git commit SHA")
-    platform = TARGETS[target]
+    platform = "windows-x86_64" if target == "x86_64-pc-windows-gnu" else TARGETS[target]
     binary = args.binary or ROOT / "target/release" / ("wrenna.exe" if "windows" in target else "wrenna")
     binary = binary.resolve(strict=True)
     name = f"wrenna-{version}-{platform}"
@@ -250,7 +272,13 @@ def package(args):
     out.mkdir(parents=True, exist_ok=True)
     extract = args.extract_dir.resolve() if args.extract_dir else out
     extract.mkdir(parents=True, exist_ok=True)
-    for path in (out / filename, out / (filename + ".sha256"), extract / name):
+    installer = getattr(args, "installer", False)
+    if getattr(args, "install_test", False) and (not installer or "windows" not in target):
+        raise ValueError("--install-test requires --installer on Windows")
+    outputs = [out / filename, out / (filename + ".sha256"), extract / name]
+    if installer and suffix(platform):
+        outputs += [out / (name + suffix(platform) + ext) for ext in ("", ".sha256")]
+    for path in outputs:
         if path.exists() or path.is_symlink():
             raise FileExistsError(f"Choose a fresh output location for {path.name}")
 
@@ -264,16 +292,27 @@ def package(args):
         sidecar = make_archive(archive, root, executable, files, unpacked)
         if "apple" in target:
             run_text("codesign", "--verify", "--strict", unpacked / "Wrenna.app")
-        elif sha256(binary) != sha256(unpacked / executable):
+        elif sha256(root / executable) != sha256(unpacked / executable):
             raise ValueError("Extracted executable differs from the native build")
         if not os.access(unpacked / executable, os.X_OK):
             raise ValueError("Extracted binary is not executable")
         print("Verified archive, extracted files and executable", flush=True)
         if args.smoke:
             subprocess.run([sys.executable, ROOT / "scripts/smoke.py", unpacked / executable], check=True)
+        extra = ()
+        if installer and suffix(platform):
+            icon = None
+            if platform.startswith("windows-"):
+                icon = getattr(args, "icon", None) or windows_icon(binary)
+            extra = make_installer(root, platform, version, files, icon)
+            if getattr(args, "install_test", False):
+                test_windows_install(extra[0], root, files)
+            print(f"Verified {extra[0].name} against all staged files", flush=True)
         if args.extract_dir:
             unpacked.rename(extract / name)
             print(f"Extracted executable {extract / name / executable}")
+        for artifact in extra:
+            artifact.rename(out / artifact.name)
         archive.rename(out / filename)
         sidecar.rename(out / sidecar.name)
         print((out / sidecar.name).read_text(encoding="ascii").strip())
@@ -286,4 +325,8 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", type=Path, default=ROOT / "target/packages", help="Archive and checksum folder")
     parser.add_argument("--extract-dir", type=Path, help="Keep the verified folder below this directory")
     parser.add_argument("--smoke", action="store_true", help="Run scripts/smoke.py on the verified extraction")
+    parser.add_argument("--installer", action="store_true", help="Also build and verify a Windows setup or macOS DMG")
+    parser.add_argument("--install-test", action="store_true", help="Test install, launch and removal in Windows CI")
+    parser.add_argument("--windows-gnu", action="store_true", help="Verify an explicit x86_64-pc-windows-gnu cross-build")
+    parser.add_argument("--icon", type=Path, help="Generated Windows application icon for setup")
     package(parser.parse_args())

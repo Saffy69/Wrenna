@@ -28,7 +28,7 @@ pub trait KeychainStore: Send + Sync {
     fn delete_secret(&self, account: &str) -> ForgeResult<()>;
 }
 
-/// Operating-system keychain backed by `keyring` (`libsecret` on Linux).
+/// Operating-system keychain backed by `keyring` (Secret Service on Linux).
 pub struct OsKeychainStore {
     service: String,
 }

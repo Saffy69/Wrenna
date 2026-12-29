@@ -120,6 +120,7 @@ pub(super) struct Tab {
     pub endings: Endings,
     pub saved: Option<Rope>,
     pub gutter: gutter::Gutter,
+    pub snippets: snippets::Session,
     pub scratch: bool,
     pub state: Option<Entity<EditorState>>,
     pub dirty: bool,
@@ -129,7 +130,10 @@ pub(super) struct Tab {
 impl Tab {
     fn tab_size(&self) -> TabSize {
         TabSize {
-            tab_size: if matches!(self.language(), "Rust" | "Python" | "Go" | "C" | "CPP") {
+            tab_size: if matches!(
+                self.language(),
+                "Rust" | "Python" | "Go" | "C" | "CPP" | "Java"
+            ) {
                 4
             } else {
                 2
@@ -171,7 +175,7 @@ impl Tab {
                 .language(lang)
                 .line_number(true)
                 .tab_size(self.tab_size())
-                .indent_guides(false)
+                .indent_guides(true)
                 .folding(true)
                 .searchable(true)
                 .replaceable(true)
@@ -180,6 +184,7 @@ impl Tab {
                 .soft_wrap(wrap)
                 .default_value(self.endings.load(&self.body))
         });
+        self.snippets.reset(state.read(cx).text().len());
         let mut last = Position::default();
         cx.observe(&state, move |_, editor, cx| {
             let pos = editor.read(cx).cursor_position();
@@ -200,6 +205,19 @@ impl Tab {
                 // Rope snapshots share storage. Different lengths compare in O(1).
                 s.ui.outline.dirty = true;
                 tab.gutter.changed = true;
+                let lang = tab.language();
+                state.update(cx, |v, cx| {
+                    if tab.snippets.changed(v, lang, cx) {
+                        edit_actions::complete(
+                            v,
+                            lang,
+                            s.ui.extensions.registry(),
+                            &mut tab.snippets,
+                            true,
+                            cx,
+                        );
+                    }
+                });
                 let dirty = tab.saved.as_ref() != Some(state.read(cx).text());
                 if tab.dirty != dirty {
                     tab.dirty = dirty;
@@ -227,6 +245,7 @@ impl Tab {
             endings: Endings::detect(&body),
             saved: None,
             gutter: Default::default(),
+            snippets: Default::default(),
             body,
             scratch: false,
             dirty: false,
@@ -285,9 +304,10 @@ impl Tab {
             Some("js" | "jsx" | "mjs" | "cjs") => "JavaScript",
             Some("ts" | "mts" | "cts") => "TypeScript",
             Some("tsx") => "TSX",
-            Some("html" | "htm") => "HTML",
+            Some("java") => "Java",
+            Some("html" | "htm" | "xhtml") => "HTML",
             Some("css") => "CSS",
-            Some("json") => "JSON",
+            Some("json" | "jsonl" | "geojson") => "JSON",
             Some("go") => "Go",
             Some("sh" | "bash") => "Bash",
             Some("c" | "h") => "C",
@@ -298,6 +318,7 @@ impl Tab {
     }
 }
 pub(super) struct Workspace {
+    pub compass: bool,
     pub root: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
     pub guide: Option<String>,
@@ -364,6 +385,7 @@ impl Workspace {
 
     pub fn new(root: Option<PathBuf>, saved: Option<PreviewSelection>) -> Self {
         let mut state = Self {
+            compass: false,
             root,
             guide: None,
             expanded: HashSet::from([PathBuf::new()]),
@@ -442,11 +464,18 @@ impl Workspace {
             {
                 state.tabs.push(Tab::file(path, body));
             }
-        } else {
-            state.expanded.insert("src".into());
-            for (path, body) in EXAMPLES.iter().take(3) {
-                state.tabs.push(Tab::file(path.into(), body.to_string()))
-            }
+        }
+        state.refresh();
+        state.reveal_current();
+        state
+    }
+
+    pub fn compass() -> Self {
+        let mut state = Self::new(None, None);
+        state.compass = true;
+        state.expanded.insert("src".into());
+        for (path, body) in EXAMPLES.iter().take(3) {
+            state.tabs.push(Tab::file(path.into(), body.to_string()))
         }
         state.refresh();
         state.reveal_current();
@@ -468,7 +497,13 @@ impl Workspace {
                     .to_string_lossy()
                     .into_owned()
             })
-            .unwrap_or_else(|| "Compass".into())
+            .unwrap_or_else(|| {
+                if self.compass {
+                    "Compass".into()
+                } else {
+                    "No folder open".into()
+                }
+            })
     }
     pub fn rows(&self) -> &[(usize, PathBuf, bool)] {
         &self.entries
@@ -624,6 +659,10 @@ impl Workspace {
     }
 
     pub fn refresh(&mut self) {
+        if self.root.is_none() && !self.compass {
+            self.entries.clear();
+            return;
+        }
         self.entries = vec![(0, PathBuf::new(), true)];
         self.list(Path::new(""), 1);
         // The regular listing has depth and fan-out limits. A valid file from
@@ -729,13 +768,15 @@ impl Workspace {
                 tab.surface = Surface::Unavailable(error.to_string());
                 tab
             })
-        } else {
+        } else if self.compass {
             let body = EXAMPLES
                 .iter()
                 .find(|e| Path::new(e.0) == path)
                 .map(|e| e.1.to_string())
                 .unwrap_or_default();
             Tab::file(path.to_owned(), body)
+        } else {
+            return;
         };
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1);
@@ -1330,7 +1371,7 @@ mod tests {
 
     #[test]
     fn tab_labels_only_add_context_for_duplicate_file_names() {
-        let mut ws = Workspace::new(None, None);
+        let mut ws = Workspace::compass();
         assert!(ws.tab_context(0).is_none());
         ws.select(Path::new("app/src/main.rs"), false);
         ws.select(Path::new("tools/src/main.rs"), false);
@@ -1461,7 +1502,7 @@ mod tests {
     #[test]
     fn closing_a_visible_tab_keeps_split_panes_distinct_when_possible() {
         for pane in [Pane::Left, Pane::Right] {
-            let mut ws = Workspace::new(None, None);
+            let mut ws = Workspace::compass();
             ws.set_split(true);
             ws.focused = pane;
             ws.select_tab(2);
@@ -1484,7 +1525,7 @@ mod tests {
         }
 
         // Closing a hidden tab must not undo a deliberate same-tab choice.
-        let mut ws = Workspace::new(None, None);
+        let mut ws = Workspace::compass();
         ws.set_split(true);
         ws.select_tab(1);
         ws.close(0);
@@ -1493,7 +1534,7 @@ mod tests {
 
     #[test]
     fn selecting_a_file_only_changes_the_focused_pane() {
-        let mut ws = Workspace::new(None, None);
+        let mut ws = Workspace::compass();
         ws.set_split(true);
         assert_eq!(ws.index(Pane::Left), 0);
         assert_eq!(ws.index(Pane::Right), 1);
@@ -1517,7 +1558,7 @@ mod tests {
 
     #[test]
     fn closing_tabs_keeps_both_selections_valid_even_when_empty() {
-        let mut ws = Workspace::new(None, None);
+        let mut ws = Workspace::compass();
         ws.select_tab(1);
         ws.set_split(true);
         ws.close(0);
@@ -1686,5 +1727,18 @@ mod tests {
         assert!(preview(&root, Path::new("visible.txt")).is_err());
         assert!(preview(&root, Path::new("escape.txt")).is_err());
         assert!(preview(&root, Path::new("../secret.txt")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod clean_start {
+    use super::*;
+    #[test]
+    fn empty_window_has_no_implicit_examples() {
+        let mut ws = Workspace::new(None, None);
+        assert!(!ws.compass && ws.tabs.is_empty() && ws.rows().is_empty());
+        ws.select(Path::new("src/main.rs"), false);
+        assert!(ws.tabs.is_empty());
+        assert!(!Workspace::compass().tabs.is_empty());
     }
 }

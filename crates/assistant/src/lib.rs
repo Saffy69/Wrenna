@@ -1,11 +1,12 @@
 //! Explicit, caller-controlled chat requests. No account lookup, project access,
 //! command execution, background discovery, redirects or automatic fallbacks.
+pub mod agent;
 mod protocol;
 mod transport;
 
 use serde::Deserialize;
 use serde_json::json;
-pub use transport::{Configured, Provider};
+pub use transport::{Configured, Protocol, Provider};
 
 const MAX_DOCUMENTS: usize = 8;
 const MAX_SOURCE: usize = 96 * 1024;
@@ -20,6 +21,12 @@ pub enum Error {
         "Use an HTTP loopback address or an HTTPS API base URL without credentials, query or fragment."
     )]
     Endpoint,
+    #[error("The model requested an invalid or ambiguous action. No tool ran.")]
+    InvalidTool,
+    #[error("The model requested a disabled action. Review permissions in Tools.")]
+    DisabledTool,
+    #[error("Agent reached its tool limit. Review the task before continuing.")]
+    StepLimit,
     #[error(
         "Check FORGE_AI_BASE_URL, FORGE_AI_MODEL and FORGE_AI_API_KEY in the environment used to launch Wrenna."
     )]

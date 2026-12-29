@@ -39,7 +39,11 @@ impl ForgeShell {
         }
     }
 
-    fn write_mission(&mut self, id: Option<i64>, replacement: Option<String>) -> ForgeResult<()> {
+    pub(super) fn write_mission(
+        &mut self,
+        id: Option<i64>,
+        replacement: Option<String>,
+    ) -> ForgeResult<()> {
         let core = self.core.lock();
         let project = self.workspace.project_id(&core);
         if self.ui.missions.loaded != Some(project) {

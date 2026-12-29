@@ -424,7 +424,21 @@ impl ForgeShell {
         }
         body = match p.page {
             Page::Workspace => self.local_profile(u, body, cx),
-            Page::GitHub if p.snapshot.is_some() => p.github_summary(u, body, cx),
+            Page::GitHub if p.snapshot.is_some() => {
+                if p.signed_in().is_some() {
+                    body = body.child(
+                        p.button(
+                            u,
+                            Action::Repositories,
+                            "Repositories and reviews",
+                            true,
+                            cx,
+                        )
+                        .self_start(),
+                    );
+                }
+                p.github_summary(u, body, cx)
+            }
             _ if p.request.is_some() => body,
             _ => body.child(self.account_options(u, cx)),
         };
@@ -479,48 +493,60 @@ impl ForgeShell {
             ],
         ));
         if p.snapshot.is_none() {
-            body = body.child(
-                group(u)
-                    .gap(u.p(10.))
-                    .px(u.p(16.))
-                    .pt(u.p(16.))
-                    .pb(u.p(8.))
-                    .child(
-                        row()
-                            .gap(u.p(13.))
-                            .child(
-                                row()
-                                    .size(u.p(42.))
-                                    .flex_none()
-                                    .rounded(u.p(11.))
-                                    .justify_center()
-                                    .bg(u.text_primary)
-                                    .child(u.mark("branch", 25., u.bg_canvas)),
-                            )
-                            .child(
-                                col().flex_1().gap(u.p(3.)).child(u.title("GitHub")).child(
+            body =
+                body.child(
+                    group(u)
+                        .gap(u.p(10.))
+                        .px(u.p(16.))
+                        .pt(u.p(16.))
+                        .pb(u.p(8.))
+                        .child(
+                            row()
+                                .gap(u.p(13.))
+                                .child(
+                                    row()
+                                        .size(u.p(42.))
+                                        .flex_none()
+                                        .rounded(u.p(11.))
+                                        .justify_center()
+                                        .bg(u.text_primary)
+                                        .child(u.mark("branch", 25., u.bg_canvas)),
+                                )
+                                .child(col().flex_1().gap(u.p(3.)).child(u.title("GitHub")).child(
                                     paragraph(u, "See your public activity and repositories."),
+                                ))
+                                .child(p.button(
+                                    u,
+                                    Action::SignIn,
+                                    "Sign in for a public profile",
+                                    true,
+                                    cx,
+                                ))
+                                .child(p.button(
+                                    u,
+                                    Action::Repositories,
+                                    "Repositories and reviews",
+                                    false,
+                                    cx,
+                                )),
+                        )
+                        .child(u.line().bg(u.hairline()))
+                        .child(
+                            row()
+                                .gap(u.p(9.))
+                                .child(p.link(
+                                    u,
+                                    Action::Show(Page::Lookup),
+                                    "View a public profile",
+                                    cx,
+                                ))
+                                .child(space())
+                                .child(
+                                    p.link(u, Action::Show(Page::Account), "Saved sign-in", cx)
+                                        .child(u.mark("right", 12., u.active())),
                                 ),
-                            )
-                            .child(p.button(u, Action::SignIn, "Sign in with GitHub", true, cx)),
-                    )
-                    .child(u.line().bg(u.hairline()))
-                    .child(
-                        row()
-                            .gap(u.p(9.))
-                            .child(p.link(
-                                u,
-                                Action::Show(Page::Lookup),
-                                "View a public profile",
-                                cx,
-                            ))
-                            .child(space())
-                            .child(
-                                p.link(u, Action::Show(Page::Account), "Saved sign-in", cx)
-                                    .child(u.mark("right", 12., u.active())),
-                            ),
-                    ),
-            );
+                        ),
+                );
         }
         let mut projects = group(u).p(u.p(5.));
         if recent.is_empty() {
@@ -708,7 +734,8 @@ impl ForgeShell {
                     .child(u.mark("branch", 34., u.bg_canvas)))
                 .child(u.label("Connect GitHub", 22., u.text_primary).font_weight(FontWeight::SEMIBOLD))
                 .child(paragraph(u, "See your public repositories, followers and recent events. Wrenna requests no additional OAuth scopes. Your code and local projects stay on this device.").max_w(u.p(435.)).text_center())
-                .child(p.button(u, Action::SignIn, "Sign in with GitHub", true, cx))
+                .child(p.button(u, Action::SignIn, "Sign in for a public profile", true, cx))
+                .child(p.button(u, Action::Repositories,"Repositories and reviews",false,cx))
                 .child(p.link(u, Action::Show(Page::Lookup), "View a public profile", cx))
                 .child(u.line().bg(u.hairline()))
                 .child(row().gap(u.p(16.))

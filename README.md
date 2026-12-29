@@ -41,17 +41,24 @@
 
 ## Download
 
-Choose your operating system and processor. The app, example projects and offline guides are in the archive.
+[Latest published release](https://github.com/Saffy69/Wrenna/releases/latest) · [Installation and upgrades](docs/INSTALL.md) · [Changes in 1.1.0](docs/releases/1.1.0.md)
 
-| Wrenna 1.0.0 | Intel or AMD x86-64 | ARM64 |
+This branch contains **Wrenna 1.1.0**. During validation, signed-in GitHub users can download test artifacts from a [successful desktop run](https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml?query=branch%3Acodex%2Fstable-validation). The direct links below become available when the maintainer publishes v1.1.0.
+
+<details>
+<summary>Wrenna 1.1.0 installers and portable downloads</summary>
+
+| Platform | Intel or AMD x86-64 | ARM64 |
 | --- | --- | --- |
-| **macOS** | [Intel · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-macos-x86_64.zip) | [Apple silicon · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-macos-arm64.zip) |
-| **Windows** | [x64 · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-windows-x86_64.zip) | [ARM64 · ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-windows-arm64.zip) |
-| **Linux** | [x86-64 · tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-linux-x86_64.tar.gz) | [ARM64 · tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/wrenna-1.0.0-linux-arm64.tar.gz) |
+| **macOS** | [Intel DMG](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-macos-x86_64.dmg) · [ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-macos-x86_64.zip) | [Apple silicon DMG](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-macos-arm64.dmg) · [ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-macos-arm64.zip) |
+| **Windows** | [x64 Setup](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-windows-x86_64.exe) · [ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-windows-x86_64.zip) | [ARM64 Setup](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-windows-arm64.exe) · [ZIP](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-windows-arm64.zip) |
+| **Linux** | [x86-64 tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-linux-x86_64.tar.gz) | [ARM64 tar.gz](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/wrenna-1.1.0-linux-arm64.tar.gz) |
 
-[Installation and verification](docs/INSTALL.md) · [SHA-256 checksums](https://github.com/Saffy69/Wrenna/releases/download/v1.0.0/SHA256SUMS) · [Release notes](https://github.com/Saffy69/Wrenna/releases/tag/v1.0.0)
+[SHA-256 checksums](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/SHA256SUMS)
 
-Extract the archive and open **Wrenna.app**, **wrenna.exe** or **wrenna**. Linux needs a glibc desktop, X11 or Wayland and Vulkan. The macOS app has an ad hoc signature without Developer ID signing or notarization. The Windows executable is unsigned. Your OS may warn or block launch.
+</details>
+
+On Windows, open Setup and follow the prompts. On macOS, open the DMG and drag **Wrenna** to **Applications**. On Linux, extract the archive and open `wrenna` on a glibc desktop with X11 or Wayland and Vulkan. Test builds use an ad hoc macOS signature and unsigned Windows binaries. Device policies may block launch.
 
 ## Try Sierra
 
@@ -73,7 +80,7 @@ Start with your own folder or launch the example from the extracted directory. S
 | Open a folder or find a file | `Ctrl O` / `Ctrl P` | `⌘ O` / `⌘ P` |
 | Jump to a symbol | `Ctrl Shift O` | `⌘ ⇧ O` |
 | Search project files | `Ctrl Shift F` | `⌘ ⇧ F` |
-| Select the next occurrence | `Ctrl D` | `⌘ D` |
+| Select next or all occurrences | `Ctrl D` / `Ctrl Shift L` | `⌘ D` / `⌘ ⇧ L` |
 | Split the editor | `Ctrl Backslash` | `⌘ Backslash` |
 | Toggle the terminal | `Ctrl J` | `⌘ J` |
 | Switch workspaces | `Ctrl 1` through `Ctrl 6` | `⌘ 1` through `⌘ 6` |
@@ -81,13 +88,15 @@ Start with your own folder or launch the example from the extracted directory. S
 
 Open the palette and choose **Use VS Code** or **Use Vim**. The Vim preset includes motions, operators, visual selections and commands such as `:wq`. Press **F1** then **Tab** to add your own shortcuts. [Explore the keymaps](docs/WORKBENCH.md#keyboard-shortcuts).
 
-**From edit to commit** — Compare files side by side, place multiple cursors and preview Markdown or images. Run a noninteractive command in the project directory and follow its output. Open **Changes** to inspect the diff, stage paths, review a local commit or switch branches. Git actions use the Git CLI.
+**From edit to commit** — Type `!` in an HTML file and press Tab for an HTML5 page. Move between fields with Tab and Shift Tab. Import symbols into a [project map](docs/WORKBENCH.md#project-map), connect nodes and jump back to code. Open **Terminal** to work in a persistent shell, split a second session or search the scrollback.
+
+**Changes** stages files, reviews commits and switches branches. Open **GitHub and local history** from the command palette to compare revisions, clone and sync repositories or review a pull request. [Connect GitHub and check permissions](docs/WORKBENCH.md#profile-and-github).
 
 ## An assistant you can inspect
 
-Start with `/files`, `/outline` or `/changes` offline. For model responses, connect Ollama or an OpenAI-compatible endpoint. Choose which open buffers to attach, check the destination and prompt, then confirm the request. You can stop a streamed response.
+Start offline with `/files`, `/outline` or `/changes`. In **Models**, configure OpenAI, Anthropic Claude, Ollama or a compatible gateway. Choose a role in **Agents** and grant only the tools you need. Before a model sees a file, you can inspect both the proposed read and its result.
 
-A suggested edit arrives as a diff. Apply it to the open buffer, inspect the result and save when ready. Wrenna leaves shell commands to you. [Set up a model and review your first edit](docs/WORKBENCH.md#assistant-and-models).
+**Suggest edit** changes an open buffer for you to inspect and save. An approved **Edit files** agent action writes the reviewed changes to disk. An approved command runs with your operating system permissions. [Review an agent task](docs/WORKBENCH.md#run-an-agent).
 
 | Review a proposed edit | Discuss the design |
 | --- | --- |
@@ -101,7 +110,7 @@ Keep notes offline or host a **Live Session** over a LAN or the internet. Share 
 
 ## Community extensions
 
-The Forge extension catalog lives [right here on GitHub](extensions). Eight packs bring **21 snippets, 9 file templates and 12 Assistant prompts** to the first release. Browse offline, refresh from GitHub when you choose and install only the packs you want.
+The Forge extension catalog lives [right here on GitHub](extensions). Eight packs bring **21 snippets, 9 file templates and 12 Assistant prompts** to the editor. Browse offline, refresh from GitHub when you choose and install only the packs you want.
 
 [![Wrenna Extensions showing the eight available packs, CSS Layout Studio and its GitHub links](docs/screenshots/extensions.png)](docs/screenshots/extensions.png)
 
