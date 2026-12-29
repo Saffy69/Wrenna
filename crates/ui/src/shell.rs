@@ -490,6 +490,7 @@ impl ForgeShell {
         }
         self.open(None);
         match command_id {
+            "env.ai" if self.agent_review_label().is_some() => self.ui.show_chat(),
             "env.ai" => self.ui.focus_assistant(),
             "env.editor" => self.ui.focus_request = Some(FocusTarget::Editor),
             _ => {}
@@ -1041,8 +1042,6 @@ impl Render for ForgeShell {
         root = root.child(self.workbench(&u, &l, cx));
         if let Some(sheet) = self.ui.sheet {
             root = root.child(self.overlay(&u, sheet, cx))
-        } else if let Some(link) = self.agent_review_link(&u, l.active_environment, cx) {
-            root = root.child(link);
         }
         // Client-decorated windows already have resize handles on untiled
         // edges. Leave those to the frame, including its rounded corners.

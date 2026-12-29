@@ -408,6 +408,11 @@ impl ForgeShell {
         }
         // Leave window shortcuts to the platform and Ctrl-` as an escape
         // hatch. Ctrl-C, Ctrl-D, Ctrl-Z and job control belong to the PTY.
+        if m.control && !m.alt && !m.platform && k == "tab" && !t.tabs.is_empty() {
+            let n = t.tabs.len();
+            t.select((t.index + if m.shift { n - 1 } else { 1 }) % n);
+            return true;
+        }
         if (m.control && m.shift && !m.alt) || m.platform {
             match k {
                 "c" => t.copy(cx),
@@ -422,11 +427,6 @@ impl ForgeShell {
         }
         if m.control && k == "`" {
             return false;
-        }
-        if m.control && k == "tab" && !t.tabs.is_empty() {
-            let n = t.tabs.len();
-            t.select((t.index + if m.shift { n - 1 } else { 1 }) % n);
-            return true;
         }
         if let Some(tab) = t.current() {
             if m.shift && matches!(k, "pageup" | "pagedown") {

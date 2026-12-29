@@ -110,12 +110,36 @@ impl ForgeShell {
         dots
     }
 
-    pub(super) fn sidebar_toggle(&self, u: &Ui, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        u.button("toggle-sidebar", "sidebar", cx, |s, cx| {
-            s.run_command("dock.toggle_left", cx)
-        })
-        .aria_label("Toggle sidebar")
-        .tooltip(u.hint("Toggle sidebar  ·  Ctrl B"))
+    pub(super) fn sidebar_toggle(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
+        let toggle = u
+            .button("toggle-sidebar", "sidebar", cx, |s, cx| {
+                s.run_command("dock.toggle_left", cx)
+            })
+            .aria_label("Toggle sidebar")
+            .tooltip(u.hint("Toggle sidebar  ·  Ctrl B"));
+        let mut controls = row().flex_none().gap(u.p(3.)).child(toggle);
+        if (self.ui.docks.sidebar.is_none() || self.ui.last_view == Some(View::Extensions))
+            && let Some(label) = self.agent_review_label()
+        {
+            let wide = u.width > 1060. && self.ui.last_view != Some(View::Extensions);
+            controls = controls.child(
+                u.hit("return-to-agent", cx, |s, cx| s.run_command("env.ai", cx))
+                    .aria_label(label)
+                    .tooltip(u.hint(label))
+                    .h(u.p(28.))
+                    .px(u.p(7.))
+                    .gap(u.p(5.))
+                    .bg(u.active().opacity(0.12))
+                    .child(u.icon("ai", 16.).text_color(u.active()))
+                    .when(wide, |d| {
+                        d.child(
+                            u.label("Review", 12., u.active())
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                    }),
+            );
+        }
+        controls
     }
 
     pub(super) fn git_status(&mut self, cx: &mut Context<Self>) {
@@ -503,6 +527,9 @@ impl ForgeShell {
         for (icon, label, view, cmd) in NAV {
             let selected = active == view;
             let activity = view == View::Collaboration && !selected && self.team.has_activity();
+            let review = (view == View::Ai)
+                .then(|| self.agent_review_label())
+                .flatten();
             let color = if selected { u.active() } else { u.text_primary };
             navigation = navigation.child(
                 u.choice(cmd, selected.then(|| u.select()), cx, move |s, cx| {
@@ -512,7 +539,9 @@ impl ForgeShell {
                 .flex_none()
                 .px(u.p(if width < 215. { 9. } else { 11. }))
                 .gap(u.p(if width < 215. { 8. } else { 11. }))
-                .aria_label(if activity {
+                .aria_label(if let Some(review) = review {
+                    review
+                } else if activity {
                     "Collaboration, new messages"
                 } else {
                     label
@@ -531,7 +560,22 @@ impl ForgeShell {
                             FontWeight::MEDIUM
                         }),
                 )
-                .when(activity, |d| d.child(space()).child(u.dot(7., u.active()))),
+                .when(activity, |d| d.child(space()).child(u.dot(7., u.active())))
+                .when_some(review, |d, review| {
+                    d.tooltip(u.hint(review))
+                        .child(space())
+                        .child(if width < 205. * u.type_scale {
+                            u.dot(8., u.status_warning)
+                        } else {
+                            u.label("Review", 11.5, u.active())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex_none()
+                                .rounded_full()
+                                .bg(u.active().opacity(0.12))
+                                .px(u.p(8.))
+                                .py(u.p(1.))
+                        })
+                }),
             )
         }
         col()

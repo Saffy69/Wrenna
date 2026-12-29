@@ -141,6 +141,16 @@ def make_installer(root, platform, version, files, icon=None):
     return output, sidecar
 
 
+def silent_command(executable, target, *, uninstall=False):
+    """NSIS consumes the rest of the command line after /D= or _?= verbatim.
+
+    Passing a list to CreateProcess via subprocess would quote the entire
+    option when the target contains spaces. Only quote the executable.
+    """
+    prefix = subprocess.list2cmdline([str(executable), "/S"])
+    return f"{prefix} {'_?=' if uninstall else '/D='}{target}"
+
+
 def test_windows_install(installer, root, files):
     """Only called on the disposable, native Windows CI runner."""
     if sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true":
@@ -158,7 +168,7 @@ def test_windows_install(installer, root, files):
     if registered() is not None:
         raise ValueError("Runner already has Wrenna installed")
     target = root.parent / "Installed Wrenna"
-    subprocess.run([installer, "/S", f"/D={target}"], check=True, timeout=180)
+    subprocess.run(silent_command(installer, target), check=True, timeout=180)
     uninstaller = target / "Uninstall.exe"
     try:
         if registered() != target:
@@ -168,7 +178,7 @@ def test_windows_install(installer, root, files):
         subprocess.run([sys.executable, Path(__file__).with_name("smoke.py"),
                         target / "wrenna.exe"], check=True)
     finally:
-        subprocess.run([uninstaller, "/S", f"_?={target}"], check=True, timeout=120)
+        subprocess.run(silent_command(uninstaller, target, uninstall=True), check=True, timeout=120)
     if registered() is not None or any((target / name).exists() for name in files | {"SHA256SUMS"}):
         raise ValueError("Uninstall left installed files or a registration")
     if (target / "keep.txt").read_text(encoding="utf-8") != "local data":

@@ -37,58 +37,16 @@ fn preview(action: &Action) -> String {
 impl ForgeShell {
     /// Decisions always happen in the conversation, even if the user has
     /// navigated elsewhere while a command or network request was in flight.
-    pub(in crate::shell) fn agent_review_link(
-        &self,
-        u: &Ui,
-        view: View,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    pub(in crate::shell) fn agent_review_label(&self) -> Option<&'static str> {
         let agent = self.ui.models.agent.as_ref()?;
-        if !agent.reviewing || !self.active_agent(agent.id) || self.ui.composer_visible(view) {
+        if !agent.reviewing || !self.active_agent(agent.id) {
             return None;
         }
-        let label = match &agent.pending {
-            Some(Pending::Result { .. }) => "Review agent result",
-            Some(Pending::Approval { .. }) => "Review agent action",
-            _ => return None,
-        };
-        let ticket = agent.ticket;
-        let link = u
-            .hit("return-to-agent", cx, move |s, cx| {
-                if s.ui
-                    .models
-                    .agent
-                    .as_ref()
-                    .is_some_and(|a| a.ticket == ticket && a.reviewing)
-                {
-                    s.ui.show_chat();
-                    s.ui.chats.active().scroll.scroll_to_bottom();
-                    s.run_command("env.ai", cx);
-                }
-            })
-            .aria_label(label)
-            .px(u.p(12.))
-            .h(u.p(36.))
-            .gap(u.p(8.))
-            .child(u.icon("ai", 16.).text_color(u.active()))
-            .child(
-                u.label(label, 13., u.text_primary)
-                    .font_weight(FontWeight::MEDIUM),
-            )
-            .child(u.icon("right", 14.).text_color(u.text_muted));
-        Some(
-            div()
-                .absolute()
-                .right(u.p(18.))
-                .bottom(u.p(45.))
-                .occlude()
-                .bg(u.bg_elevated)
-                .border_1()
-                .border_color(u.hairline())
-                .rounded(u.p(12.))
-                .shadow_md()
-                .child(link),
-        )
+        match &agent.pending {
+            Some(Pending::Result { .. }) => Some("Review agent result"),
+            Some(Pending::Approval { .. }) => Some("Review agent action"),
+            _ => None,
+        }
     }
 
     pub(in crate::shell::assistant) fn agent_card(

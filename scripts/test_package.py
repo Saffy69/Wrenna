@@ -16,11 +16,23 @@ from unittest.mock import patch
 import zipfile
 
 import package
+from installers import silent_command
 from package_archive import checksums, extract_verified, make_archive, sha256, write_archive
 from package_licenses import crate_notices
 
 
 class WindowsIconTests(unittest.TestCase):
+    def test_nsis_directory_switch_consumes_an_unquoted_path_with_spaces(self):
+        target = r"C:\User Data\Installed Wrenna"
+        self.assertEqual(
+            silent_command(r"C:\Build Area\Wrenna.exe", target),
+            r'"C:\Build Area\Wrenna.exe" /S /D=C:\User Data\Installed Wrenna',
+        )
+        self.assertEqual(
+            silent_command(target + r"\Uninstall.exe", target, uninstall=True),
+            r'"C:\User Data\Installed Wrenna\Uninstall.exe" /S _?=C:\User Data\Installed Wrenna',
+        )
+
     def test_cargo_build_layouts_and_stale_artwork(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "wrenna.exe"

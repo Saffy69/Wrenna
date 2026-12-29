@@ -302,9 +302,21 @@ mod tests {
     }
     #[test]
     fn local_history_compare_and_safe_fast_forward_work_on_real_git_objects() {
+        for (autocrlf, expected) in [(false, "two\n"), (true, "two\r\n")] {
+            check_fast_forward(autocrlf, expected);
+        }
+    }
+
+    fn check_fast_forward(autocrlf: bool, expected: &str) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let repo = Repository::init(root).unwrap();
+        // Exercise both worktree policies independently of the runner's Git
+        // configuration. The stored blob and the checkout need not match.
+        let mut config = repo.config().unwrap();
+        config.set_bool("core.autocrlf", autocrlf).unwrap();
+        config.set_str("core.eol", "lf").unwrap();
+        config.set_bool("core.safecrlf", false).unwrap();
         repo.set_head("refs/heads/main").unwrap();
         let sig = git2::Signature::now("Tester", "user@example.invalid").unwrap();
         let path = root.join("file.txt");
@@ -343,6 +355,13 @@ mod tests {
                 .detail
                 .contains("+two")
         );
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "two\n");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+        assert_eq!(
+            repo.find_blob(repo.revparse_single("HEAD:file.txt").unwrap().id())
+                .unwrap()
+                .content(),
+            b"two\n"
+        );
+        assert!(repo.statuses(None).unwrap().is_empty());
     }
 }

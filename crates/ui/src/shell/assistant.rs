@@ -91,6 +91,9 @@ impl Session {
 
     pub(super) fn show_chat(&mut self) {
         self.assistant_mode(0);
+        if self.models.agent.as_ref().is_some_and(|a| a.reviewing) {
+            self.chats.active().scroll.scroll_to_bottom();
+        }
     }
     pub(super) fn assistant_mode(&mut self, mode: usize) {
         if mode == 0
