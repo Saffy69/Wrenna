@@ -284,6 +284,11 @@ impl ForgeShell {
         if self.assistant_sheet_key(key, cx) || self.git_sheet_key(key, cx) {
             return true;
         }
+        // GPUI's root otherwise moves focus out of an agent review before
+        // its key-down handler can switch between the two decisions.
+        if plain && k == "tab" && self.agent_review_key(key, window, false, cx) {
+            return true;
+        }
         let picker = sheet.is_some_and(Sheet::is_picker);
         // These chords overlap native text actions on macOS. Resolve them
         // before GPUI so switching modes keeps both focus and the query.
@@ -298,9 +303,7 @@ impl ForgeShell {
                 ("o", false) => self.open(Some(Projects)),
                 (",", false) => self.run_command("env.settings", cx),
                 ("b", false) if sheet.is_none() => self.run_command("dock.toggle_left", cx),
-                ("`", false) if m.control && sheet.is_none() => {
-                    self.run_command("dock.toggle_bottom", cx)
-                }
+                ("`", false) if m.control && sheet.is_none() => self.toggle_shell(window, cx),
                 ("f", false) if sheet.is_none() => return self.context_key(key, window, cx),
                 _ => return false,
             }
@@ -666,7 +669,7 @@ impl ForgeShell {
                 Notifications => 422.,
                 _ => 480.,
             }))
-            .max_h(u.p(u.height - 100.))
+            .max_h(u.p(u.height - if sheet == Connection { 48. } else { 100. }))
             .rounded(u.p(if sheet.is_picker() { 16. } else { 20. }))
             // A quiet material surface keeps the dialog legible over every
             // workspace without the decorative gradient treatment.
@@ -711,17 +714,17 @@ impl ForgeShell {
                 .pt(u.p(17.))
                 .pb(u.p(4.))
                 .gap(u.p(11.))
-                .when(welcome, |r| {
-                    r.child(
-                        img(if u.light() {
-                            "wrenna.png"
-                        } else {
-                            "wrenna-dark.png"
-                        })
-                        .size(u.p(44.)),
-                    )
+                .when(welcome, |r| r.child(u.brand(44.)))
+                .when(!welcome, |r| {
+                    if matches!(
+                        sheet,
+                        Agent(_) | Sessions | ModelId | Connection | SharePrompt
+                    ) {
+                        r.child(u.brand(38.))
+                    } else {
+                        r.child(u.tile(sheet.glyph(), 38., tint))
+                    }
                 })
-                .when(!welcome, |r| r.child(u.tile(sheet.glyph(), 38., tint)))
                 .child(
                     u.label(
                         if welcome {
@@ -1220,7 +1223,8 @@ impl ForgeShell {
                 let (name, task, _) = AGENTS[i];
                 body = body
                     .child(note(task))
-                    .child(note("Review the plan, approve each tool and choose which results go back to the model. Change access in Tools."))
+                    .child(self.role_context(u))
+                    .child(note("Drafts stay local until you send them. Plans update automatically. You approve other actions and choose what to share."))
                     .child(item(
                         u.hit("agent-draft", cx, move |s, cx| s.start_role(i, cx)),
                         "compose",
@@ -1238,14 +1242,7 @@ impl ForgeShell {
                         .items_center()
                         .gap(u.p(9.))
                         .py(u.p(22.))
-                        .child(
-                            img(if u.light() {
-                                "wrenna.png"
-                            } else {
-                                "wrenna-dark.png"
-                            })
-                            .size(u.p(104.)),
-                        )
+                        .child(u.brand(104.))
                         .child(
                             u.label("Wrenna", 24., u.text_primary)
                                 .font_weight(FontWeight::BOLD),

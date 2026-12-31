@@ -54,7 +54,13 @@ impl Action {
 
 impl ProjectTools {
     pub(in crate::shell) fn writing_git(&self) -> bool {
-        self.source.writing
+        self.source.writing || self.agent_write.strong_count() > 0
+    }
+
+    pub(in crate::shell) fn begin_agent_write(&mut self) -> Arc<()> {
+        let operation = Arc::new(());
+        self.agent_write = Arc::downgrade(&operation);
+        operation
     }
 }
 
@@ -73,6 +79,13 @@ impl ForgeShell {
         if writing && self.project.running.is_some() {
             self.project.source.message = Some((
                 "Wait for the running command or stop it first.".into(),
+                true,
+            ));
+            return;
+        }
+        if writing && self.project.writing_git() {
+            self.project.source.message = Some((
+                "Wait for the current project change to finish.".into(),
                 true,
             ));
             return;

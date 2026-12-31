@@ -1,7 +1,7 @@
 //! Snapshot only the visible buffers expressly chosen for this request.
 //! No file picker, path lookup on disk, or implicit editor context.
 use super::*;
-use forge_assistant::{Document, Request, Turn};
+use forge_assistant::{Document, Request, Turn, agent::Access};
 use std::path::{Component, Path};
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ impl Snapshot {
 }
 
 impl editor::Tab {
-    fn share_name(&self) -> Option<String> {
+    pub(super) fn share_name(&self) -> Option<String> {
         if self.scratch || !matches!(self.surface, editor::Surface::Text) {
             return None;
         }
@@ -48,6 +48,8 @@ pub(in crate::shell) struct Share {
     pub(super) instance: Uuid,
     pub(super) request: Request,
     pub(super) target: Option<Snapshot>,
+    /// Some (including planning-only) means this confirmation permits tool calls.
+    pub(super) tools: Option<Vec<Access>>,
     buffers: Vec<Uuid>,
     previous: Option<Turn>,
     page: usize,
@@ -78,6 +80,7 @@ impl Share {
             && self.instance == other.instance
             && self.buffers == other.buffers
             && self.target == other.target
+            && self.tools == other.tools
             && left.prompt == right.prompt
             && left.model == right.model
             && left.role == right.role
@@ -230,12 +233,14 @@ impl ForgeShell {
             request.documents.push(Document { name, text });
         }
         request.validate().map_err(|error| error.to_string())?;
+        let tools = (chat.agent && !request.suggest_edit).then(|| self.ui.allowed());
         Ok(Share {
             root: self.workspace.root.clone(),
             chat: self.ui.chats.current,
             instance: models.instance,
             request,
             target,
+            tools,
             buffers,
             previous,
             page: 0,
@@ -275,7 +280,8 @@ impl ForgeShell {
             Ok(fresh) if share.same_request(&fresh) => self.start_chat(share, cx),
             Ok(_) => {
                 self.ui.chats.notice = Some(
-                    "The draft or an attached tab changed. Review it again before sending.".into(),
+                    "The draft, attachments or tool permissions changed. Review the request again."
+                        .into(),
                 )
             }
             Err(error) => self.ui.chats.notice = Some(error),
@@ -298,10 +304,9 @@ impl ForgeShell {
             1 => "1 open buffer".into(),
             n => format!("{n} open buffers"),
         };
-        let agent = self.ui.chats.active().agent && !request.suggest_edit;
         let mode = if request.suggest_edit {
             "Suggest edit"
-        } else if agent {
+        } else if share.tools.is_some() {
             "Agent"
         } else {
             "Chat"
@@ -327,8 +332,17 @@ impl ForgeShell {
                 .text_color(u.text_primary),
             )
             .child(u.sub(format!("{attachments}   ·   {history}")).flex_none());
-        if agent {
-            details=details.child(options::detail(u,format!("Tools available for review • {}. Each action and result requires confirmation. The agent may send up to 24 follow-up requests and update its plan automatically.",self.ui.tool_summary())).text_color(u.ink()));
+        if let Some(tools) = &share.tools {
+            details = details.child(
+                options::detail(
+                    u,
+                    format!(
+                        "Tools available for review • {}. The agent can make up to 24 tool calls. Plan updates are automatic. You approve other actions and choose which results to share.",
+                        agent::tool_summary(tools)
+                    ),
+                )
+                .text_color(u.ink()),
+            );
         }
         for file in &request.documents {
             details = details.child(
@@ -450,5 +464,39 @@ impl ForgeShell {
         {
             share.toggle_history();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_changes_and_switching_modes_invalidate_a_pending_preview() {
+        let instance = Uuid::new_v4();
+        let preview = |tools| Share {
+            root: Some(PathBuf::from("project")),
+            chat: 0,
+            instance,
+            request: Request {
+                prompt: "Check the current file".into(),
+                model: "local".into(),
+                ..Default::default()
+            },
+            target: None,
+            tools,
+            buffers: Vec::new(),
+            previous: None,
+            page: 0,
+        };
+        let confirmed = preview(Some(vec![Access::Plan, Access::Read]));
+        assert!(confirmed.same_request(&preview(Some(vec![Access::Plan, Access::Read]))));
+        assert!(!confirmed.same_request(&preview(Some(vec![Access::Plan]))));
+        assert!(!confirmed.same_request(&preview(Some(vec![
+            Access::Plan,
+            Access::Read,
+            Access::Shell
+        ]))));
+        assert!(!confirmed.same_request(&preview(None)));
     }
 }

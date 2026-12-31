@@ -71,6 +71,33 @@ Use `py -3` in place of `python3` on Windows if needed. Some tests open temporar
 
 For a desktop change, try it with the keyboard and pointer in Sierra or a disposable folder. Check the full window and a compact layout, both themes and a restart. The [native build workflow](.github/workflows/desktop.yml) also launches the extracted app in a fresh profile on each target.
 
+### Exercise the agent locally
+
+With a desktop display available, run the debug app against the local test server. On Windows, append `.exe` to the binary path.
+
+```sh
+cargo build --locked -p forge-desktop
+python3 -B scripts/smoke_agent.py target/debug/wrenna
+```
+
+The test uses a disposable project and profile under `target` and listens on loopback. It checks the plan, open tabs, cursor position, a withheld result, an approved two-file edit, outline, path-filtered search and a declined request. It needs no account or API key.
+
+### Check a local Linux package
+
+The packager checks the executable for private home paths. Rust and the C or C++ compilers used by native dependencies can each embed source filenames. For an x86-64 Linux checkout under your home directory, build with both mappings. Keep the project's `lld` flag because `RUSTFLAGS` overrides the Cargo target settings.
+
+```sh
+(
+  export CFLAGS_x86_64_unknown_linux_gnu="-ffile-prefix-map=$HOME=/build/home"
+  export CXXFLAGS_x86_64_unknown_linux_gnu="$CFLAGS_x86_64_unknown_linux_gnu"
+  export RUSTFLAGS="-C link-arg=-fuse-ld=lld --remap-path-prefix=$HOME=/build/home"
+  cargo build --locked --release -p forge-desktop &&
+    python3 -B scripts/package.py --smoke --output-dir target/packages
+)
+```
+
+The smoke test needs a desktop display and Vulkan. It launches the extracted app in a temporary profile. For a repeat build, use a fresh output directory to preserve earlier archives and checksums.
+
 ## Open a pull request
 
 Create a branch from current `main`, keep unrelated changes out and explain what a user can do after your change. Include a small regression test where possible, your OS and CPU, what you ran and any gaps. For UI changes, a before-and-after screenshot helps reviewers try the same path.

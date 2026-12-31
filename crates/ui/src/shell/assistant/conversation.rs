@@ -14,6 +14,7 @@ pub(super) struct Answer {
     pub detail: String,
     pub text: String,
     pub lines: Vec<(String, String)>,
+    pub steps_expanded: bool,
     pub source: Option<(PathBuf, u32, u32)>,
     pub proposal: Option<Box<review::Proposal>>,
     pub expanded: bool,
@@ -106,10 +107,12 @@ pub(in crate::shell) struct Chats {
     pub suggestions_scroll: gpui::ScrollHandle,
     pub selection: usize,
     pub option: Option<usize>,
+    pub(super) confirm_forget: bool,
     pub options_scroll: gpui::ScrollHandle,
     pub review_permissions: bool,
     pub suggestions_hidden: bool,
     pub notice: Option<String>,
+    pub(super) activity: Option<activity::Panel>,
 }
 impl Chats {
     // Pickers retain conversation indices. Reorder the view, never the data.
@@ -145,6 +148,7 @@ impl Chats {
         if !self.history {
             self.reset_panels();
         }
+        self.activity = None;
         self.history = true;
         self.find = true;
         self.selection = 0;
@@ -158,8 +162,10 @@ impl Chats {
     pub fn reset_panels(&mut self) {
         self.reset_suggestions();
         self.option = None;
+        self.confirm_forget = false;
         self.review_permissions = false;
         self.history = false;
+        self.activity = None;
         self.menu = false;
         self.query = None;
         self.find = false;

@@ -7,6 +7,18 @@ pub(super) fn encode(key: &Keystroke, application: bool) -> Option<Vec<u8>> {
     if m.platform {
         return None;
     }
+    // AltGr often arrives as Ctrl+Alt. When the keyboard layout produced
+    // a distinct printable character, send it directly instead of encoding
+    // a Meta+Control chord. Option on macOS can produce the same layout text.
+    if m.alt
+        && let Some(text) = key.key_char.as_deref()
+        && !text.is_empty()
+        && !text.chars().any(char::is_control)
+        && !text.eq_ignore_ascii_case(k)
+        && k != "space"
+    {
+        return Some(text.as_bytes().to_vec());
+    }
     let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
     let navigation = match k {
         "up" => Some('A'),
@@ -113,6 +125,17 @@ pub(super) fn paste(text: &str, bracketed: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn international_layout_characters_survive_altgr_and_option() {
+        for (chord, character) in [("ctrl-alt-q", "@"), ("alt-s", "ß"), ("ctrl-alt-e", "€")] {
+            let mut key = Keystroke::parse(chord).unwrap();
+            key.key_char = Some(character.into());
+            assert_eq!(encode(&key, false).unwrap(), character.as_bytes());
+        }
+        let mut meta = Keystroke::parse("alt-b").unwrap();
+        meta.key_char = Some("b".into());
+        assert_eq!(encode(&meta, false).unwrap(), b"\x1bb");
+    }
     #[test]
     fn shell_controls_and_history_survive_editor_keymaps() {
         for (k, expected) in [

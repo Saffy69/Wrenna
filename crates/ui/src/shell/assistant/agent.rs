@@ -1,11 +1,17 @@
 //! A single-flight host for provider tools. The provider never owns a
 //! workspace or runs code. Action approval and sharing the result are two
 //! separate decisions bound to a project, chat, connection and one ticket.
+mod editor_context;
+mod extension_list;
 mod files;
+mod github;
+#[cfg(debug_assertions)]
+mod smoke;
 mod view;
 
 use super::*;
-use forge_assistant::agent::{Access, Action, Call, MAX_RESULT, Run, Step};
+use forge_assistant::agent::{Access, Action, Call, Decision, EditorView, MAX_RESULT, Run, Step};
+use forge_storage::{ActivityDecision, ActivityStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
@@ -13,7 +19,7 @@ pub(super) const TOOLS: [(&str, &str, &str, Access); 10] = [
     (
         "doc",
         "Read files",
-        "Search saved files, inspect open buffers and read diagnostics.",
+        "Search files, inspect open tabs and selections, and read symbols and diagnostics.",
         Access::Read,
     ),
     (
@@ -61,7 +67,7 @@ pub(super) const TOOLS: [(&str, &str, &str, Access); 10] = [
     (
         "package",
         "Extensions",
-        "Inspect enabled packs and create buffers from installed templates.",
+        "List installed packs and open enabled templates in new buffers.",
         Access::Extensions,
     ),
     (
@@ -90,7 +96,7 @@ impl Session {
             self.tool_access[index - 2] = !self.tool_access[index - 2];
         }
     }
-    fn allowed(&self) -> Vec<Access> {
+    pub(super) fn allowed(&self) -> Vec<Access> {
         std::iter::once(Access::Plan)
             .chain(
                 TOOLS
@@ -102,30 +108,59 @@ impl Session {
             )
             .collect()
     }
-    pub(super) fn tool_summary(&self) -> String {
-        let allowed = self.allowed();
-        let enabled = TOOLS
-            .iter()
-            .filter(|t| allowed.contains(&t.3))
-            .map(|t| t.1)
-            .collect::<Vec<_>>();
-        if enabled.is_empty() {
-            "Planning only".into()
-        } else {
-            enabled.join(", ")
+}
+
+pub(super) fn tool_summary(allowed: &[Access]) -> String {
+    let enabled = TOOLS
+        .iter()
+        .filter(|t| allowed.contains(&t.3))
+        .map(|t| t.1)
+        .collect::<Vec<_>>();
+    if enabled.is_empty() {
+        "Planning only".into()
+    } else {
+        enabled.join(", ")
+    }
+}
+
+enum Prepared {
+    Direct,
+    Files(Vec<files::Patch>),
+    Git(Box<project_tools::GitReview>),
+    Transfer((String, String)),
+    Issue(Box<forge_app_core::github::RepositoryRequest>),
+}
+
+impl Prepared {
+    fn needs_snapshot(action: &Action) -> bool {
+        matches!(action, Action::Edit { .. } | Action::GitWrite { .. })
+            || matches!(action, Action::GitHubWrite { action, .. } if matches!(action.as_str(), "push" | "pull_ff"))
+    }
+
+    fn snapshot(
+        root: &std::path::Path,
+        change: &Action,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled.".into());
+        }
+        match change {
+            Action::Edit { changes } => files::prepare(root, changes, cancel).map(Self::Files),
+            Action::GitWrite { .. } => project_tools::GitReview::prepare(root, change)
+                .map(|git| Self::Git(Box::new(git)))
+                .map_err(|e| e.to_string()),
+            Action::GitHubWrite { .. } => {
+                forge_app_core::github::local_branch_tip(root).map(Self::Transfer)
+            }
+            _ => unreachable!(),
         }
     }
 }
 
 enum Pending {
-    Approval {
-        call: Call,
-        patches: Vec<files::Patch>,
-    },
-    Result {
-        call: Call,
-        output: String,
-    },
+    Approval { call: Call, prepared: Prepared },
+    Result { call: Call, output: String },
     Executing(Call),
 }
 
@@ -134,6 +169,7 @@ pub(super) struct Agent {
     root: PathBuf,
     chat: usize,
     connection: Uuid,
+    allowed: Vec<Access>,
     run: Run,
     pending: Option<Pending>,
     ticket: Uuid,
@@ -141,7 +177,17 @@ pub(super) struct Agent {
     cancel: Arc<AtomicBool>,
     command: Option<Arc<AtomicBool>>,
     remote: Option<forge_app_core::github::CancellationToken>,
+    issue: Option<github::ViewedIssue>,
+    activity: Option<activity::Record>,
     pub(super) reviewing: bool,
+    review_text: view::ReviewText,
+    review_buttons: [gpui::FocusHandle; 2],
+}
+
+impl Agent {
+    pub(super) fn activity_id(&self) -> Option<i64> {
+        self.activity.as_ref().map(activity::Record::id)
+    }
 }
 
 impl Drop for Agent {
@@ -156,6 +202,9 @@ impl Drop for Agent {
         if let Some(stop) = &self.command {
             stop.store(true, Ordering::Relaxed);
         }
+        if let Some(activity) = &mut self.activity {
+            activity.finish(ActivityStatus::Interrupted);
+        }
     }
 }
 
@@ -168,6 +217,21 @@ fn bounded(mut output: String) -> String {
         output.push_str("\n[Truncated to 32 KiB. Request a smaller section.]");
     }
     output
+}
+
+/// Long compiler logs usually put their summary and exit details at the
+/// bottom. Preserve both ends of the task output in the result review.
+fn command_excerpt(output: String) -> String {
+    if output.len() <= MAX_RESULT {
+        return output;
+    }
+    let prefix = output.floor_char_boundary(MAX_RESULT / 4);
+    let suffix = output.ceil_char_boundary(output.len() - (MAX_RESULT - prefix - 80));
+    format!(
+        "{}\n[Middle of command output omitted to fit 32 KiB.]\n{}",
+        &output[..prefix],
+        &output[suffix..]
+    )
 }
 
 impl ForgeShell {
@@ -193,7 +257,12 @@ impl ForgeShell {
         chat.scroll.scroll_to_bottom();
         &mut chat.turns.last_mut().expect("agent always has an answer").1
     }
-    pub(super) fn start_agent(&mut self, share: sharing::Share, cx: &mut Context<Self>) {
+    pub(super) fn start_agent(
+        &mut self,
+        share: sharing::Share,
+        allowed: Vec<Access>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = share.root else {
             self.ui.chats.notice = Some("Open a project to start an agent.".into());
             return;
@@ -206,12 +275,13 @@ impl ForgeShell {
             }
         };
         let id = Uuid::new_v4();
+        let activity = self.start_activity(run.request.role);
         self.ui.send(Answer {
             activity: "Starting agent…".into(),
             detail: format!(
                 "{}\n{}",
                 self.ui.models.destination(),
-                self.ui.tool_summary()
+                tool_summary(&allowed)
             ),
             exchange: Some(provider::Exchange {
                 instance: share.instance,
@@ -226,6 +296,7 @@ impl ForgeShell {
             root,
             chat: share.chat,
             connection: share.instance,
+            allowed,
             run,
             pending: None,
             ticket: Uuid::new_v4(),
@@ -233,7 +304,11 @@ impl ForgeShell {
             cancel: Arc::new(AtomicBool::new(false)),
             command: None,
             remote: None,
+            issue: None,
+            activity,
             reviewing: false,
+            review_text: view::ReviewText::default(),
+            review_buttons: std::array::from_fn(|_| cx.focus_handle()),
         });
         self.next_step(id, cx);
     }
@@ -245,8 +320,8 @@ impl ForgeShell {
         let Some(provider) = self.ui.models.provider().cloned() else {
             return;
         };
-        let allowed = self.ui.allowed();
         let a = self.ui.models.agent.as_mut().unwrap();
+        let allowed = a.allowed.clone();
         a.reviewing = false;
         let run = a.run.clone();
         let n = run.count() + 1;
@@ -254,7 +329,12 @@ impl ForgeShell {
             .runtime
             .spawn(async move { provider.step(&run, &allowed).await });
         a.job = Some(task.abort_handle());
-        self.task_answer().activity = format!("Agent  ·  Step {n}  ·  Thinking…");
+        let limit = forge_assistant::agent::MAX_STEPS;
+        self.task_answer().activity = if n > limit {
+            "Agent  ·  Preparing summary…".into()
+        } else {
+            format!("Agent  ·  Step {n} of {limit}  ·  Thinking…")
+        };
         cx.spawn(async move |this, cx| {
             let result = task
                 .await
@@ -273,25 +353,35 @@ impl ForgeShell {
                             s.end_agent(Err("Tool disabled.".into()));
                         } else if let Action::Plan { steps } = &call.action {
                             s.task_answer().plan = Some(steps.clone());
-                            s.record_action(id, call, "Plan updated.".into(), "Recorded", cx);
-                        } else if let Action::Edit { changes } = &call.action {
-                            let changes = changes.clone();
+                            s.record_action(id, call, String::new(), Decision::PlanRecorded, cx);
+                        } else if matches!(&call.action, Action::GitHubWrite { action, .. } if matches!(action.as_str(), "edit" | "clear_body")) {
+                            let issue = s.ui.models.agent.as_mut().unwrap().issue.take();
+                            match github::edit(issue, &call.action) {
+                                Ok(query) => s.review_agent_call(call, Prepared::Issue(Box::new(query)), cx),
+                                Err(error) => s.review_result(call, format!("No changes made. {error}"), cx),
+                            }
+                        } else if Prepared::needs_snapshot(&call.action) {
+                            let change = call.action.clone();
                             let root = s.workspace.root.clone().unwrap();
-                            s.task_answer().activity = "Checking edit targets…".into();
+                            let cancel = s.ui.models.agent.as_ref().unwrap().cancel.clone();
+                            s.task_answer().activity = "Preparing changes for review…".into();
                             cx.spawn(async move |this, cx| {
                                 let prepared = cx
                                     .background_executor()
-                                    .spawn(async move { files::prepare(&root, &changes) })
+                                    .spawn(
+                                        async move { Prepared::snapshot(&root, &change, &cancel) },
+                                    )
                                     .await;
                                 let _ = this.update(cx, |s, cx| {
                                     if !s.active_agent(id) {
                                         return;
                                     }
                                     match prepared {
-                                        Ok(patches) => s.review_agent_call(call, patches),
+                                        Ok(prepared) => s.review_agent_call(call, prepared, cx),
                                         Err(error) => s.review_result(
                                             call,
-                                            format!("No files changed. {error}"),
+                                            format!("No changes made. {error}"),
+                                            cx,
                                         ),
                                     }
                                     cx.notify();
@@ -299,7 +389,7 @@ impl ForgeShell {
                             })
                             .detach();
                         } else {
-                            s.review_agent_call(call, vec![]);
+                            s.review_agent_call(call, Prepared::Direct, cx);
                         }
                     }
                 }
@@ -309,23 +399,31 @@ impl ForgeShell {
         .detach();
         cx.notify();
     }
-    fn review_agent_call(&mut self, call: Call, patches: Vec<files::Patch>) {
-        let a = self.ui.models.agent.as_mut().unwrap();
-        a.ticket = Uuid::new_v4();
-        a.pending = Some(Pending::Approval { call, patches });
-        a.reviewing = true;
+    fn review_agent_call(&mut self, call: Call, prepared: Prepared, cx: &mut Context<Self>) {
+        self.begin_review(Pending::Approval { call, prepared }, cx);
         self.task_answer().activity = "Agent  ·  Waiting for your approval".into();
     }
 
-    fn review_result(&mut self, call: Call, output: String) {
+    fn begin_review(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let a = self.ui.models.agent.as_mut().unwrap();
         a.ticket = Uuid::new_v4();
-        a.pending = Some(Pending::Result {
-            call,
-            output: bounded(output),
-        });
+        a.review_text = view::ReviewText::new(&pending);
+        a.pending = Some(pending);
         a.command = None;
         a.reviewing = true;
+        // A key held across a fast request or a mouse click can never leave
+        // the next action focused for approval.
+        a.review_buttons = std::array::from_fn(|_| cx.focus_handle());
+    }
+
+    fn review_result(&mut self, call: Call, output: String, cx: &mut Context<Self>) {
+        self.begin_review(
+            Pending::Result {
+                call,
+                output: bounded(output),
+            },
+            cx,
+        );
         self.task_answer().activity = "Agent  ·  Review the result before sharing".into();
     }
 
@@ -334,28 +432,57 @@ impl ForgeShell {
         id: Uuid,
         call: Call,
         output: String,
-        status: &str,
+        decision: Decision,
         cx: &mut Context<Self>,
     ) {
         if !self.active_agent(id) {
             return;
         }
-        let name = call.action.name();
+        let name = view::label(&call.action);
+        let access = call.action.access();
         let a = self.ui.models.agent.as_mut().unwrap();
+        if matches!(&call.action, Action::GitHubRead { action, .. } if action == "view")
+            && decision != Decision::Shared
+        {
+            a.issue = None;
+        }
         let count = a.run.count() + 1;
-        if let Err(error) = a.run.record(call, bounded(output)) {
+        if let Err(error) = a.run.record(call, bounded(output), decision) {
             self.end_agent(Err(error.to_string()));
             return;
         }
-        self.task_answer().lines.push((
-            format!("{count}   {}", name.replace('_', " ")),
-            status.into(),
-        ));
+        if let Some(activity) = &mut a.activity {
+            match decision {
+                Decision::Shared => activity.decision(access, ActivityDecision::Shared),
+                Decision::Declined => activity.decision(access, ActivityDecision::Declined),
+                Decision::Withheld => activity.decision(access, ActivityDecision::Withheld),
+                Decision::PlanRecorded => activity.plan(),
+            }
+        }
+        self.refresh_activity();
+        let status = match decision {
+            Decision::Shared => "Shared",
+            Decision::Declined => "Declined",
+            Decision::Withheld => "Withheld",
+            Decision::PlanRecorded => "Recorded",
+        };
+        self.task_answer()
+            .lines
+            .push((format!("{count}   {name}"), status.into()));
         self.next_step(id, cx);
     }
 
     fn end_agent(&mut self, result: Result<String, String>) {
-        self.ui.models.agent = None;
+        if let Some(mut agent) = self.ui.models.agent.take()
+            && let Some(activity) = &mut agent.activity
+        {
+            activity.finish(if result.is_ok() {
+                ActivityStatus::Completed
+            } else {
+                ActivityStatus::Failed
+            });
+        }
+        self.refresh_activity();
         let answer = self.task_answer();
         match result {
             Ok(text) => {
@@ -379,29 +506,18 @@ impl ForgeShell {
         }
         let a = self.ui.models.agent.as_mut().unwrap();
         a.reviewing = false;
+        a.review_text = view::ReviewText::default();
         match a.pending.take() {
             Some(Pending::Result { call, output }) => {
                 if approve {
-                    self.record_action(id, call, output, "Shared", cx);
+                    self.record_action(id, call, output, Decision::Shared, cx);
                 } else {
-                    self.record_action(
-                        id,
-                        call,
-                        "User withheld the result. Do not repeat this action.".into(),
-                        "Withheld",
-                        cx,
-                    );
+                    self.record_action(id, call, String::new(), Decision::Withheld, cx);
                 }
             }
-            Some(Pending::Approval { call, patches }) => {
+            Some(Pending::Approval { call, prepared }) => {
                 if !approve {
-                    self.record_action(
-                        id,
-                        call,
-                        "User denied this action. Do not repeat it.".into(),
-                        "Declined",
-                        cx,
-                    );
+                    self.record_action(id, call, String::new(), Decision::Declined, cx);
                     return;
                 }
                 if !self.ui.allowed().contains(&call.action.access()) {
@@ -409,10 +525,14 @@ impl ForgeShell {
                     return;
                 }
                 let action = call.action.clone();
-                self.ui.models.agent.as_mut().unwrap().pending = Some(Pending::Executing(call));
-                self.task_answer().activity =
-                    format!("Agent  ·  Running {}", action.name().replace('_', " "));
-                self.execute_action(id, action, patches, cx);
+                let agent = self.ui.models.agent.as_mut().unwrap();
+                if let Some(activity) = &mut agent.activity {
+                    activity.decision(action.access(), ActivityDecision::Allowed);
+                }
+                agent.pending = Some(Pending::Executing(call));
+                self.refresh_activity();
+                self.task_answer().activity = format!("Agent  ·  {}…", view::label(&action));
+                self.execute_action(id, action, prepared, cx);
             }
             _ => {}
         }
@@ -431,7 +551,7 @@ impl ForgeShell {
         if let Some(Pending::Executing(call)) =
             self.ui.models.agent.as_mut().unwrap().pending.take()
         {
-            self.review_result(call, output.unwrap_or_else(|e| format!("Error: {e}")));
+            self.review_result(call, output.unwrap_or_else(|e| format!("Error: {e}")), cx);
             cx.notify();
         }
     }
@@ -449,7 +569,7 @@ impl ForgeShell {
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, stop))
         {
-            self.agent_result(a.id, Ok(output), cx);
+            self.agent_result(a.id, Ok(command_excerpt(output)), cx);
         }
     }
 
@@ -457,7 +577,7 @@ impl ForgeShell {
         &mut self,
         id: Uuid,
         action: Action,
-        patches: Vec<files::Patch>,
+        prepared: Prepared,
         cx: &mut Context<Self>,
     ) {
         let root = self.workspace.root.clone().unwrap();
@@ -477,7 +597,7 @@ impl ForgeShell {
             );
             return;
         }
-        if matches!(action, Action::Edit { .. })
+        if let Prepared::Files(patches) = &prepared
             && patches.iter().any(|p| {
                 self.workspace
                     .tabs
@@ -492,25 +612,24 @@ impl ForgeShell {
             );
             return;
         }
-        if let Action::Read { path, start } = &action
-            && let Some(tab) = self
-                .workspace
-                .tabs
-                .iter()
-                .find(|tab| !tab.scratch && tab.path == std::path::Path::new(path))
-            && let Some(state) = &tab.state
-        {
-            let output = files::excerpt(&state.read(cx).text().to_string(), start);
-            self.agent_result(id, Ok(output), cx);
-            return;
-        }
         let result = match action {
             Action::Read { .. }
+            | Action::Outline { .. }
             | Action::List { .. }
             | Action::Search { .. }
             | Action::GitRead { .. }
             | Action::GitWrite { .. }
             | Action::Edit { .. } => {
+                let live = match &action {
+                    Action::Read { path, .. } | Action::Outline { path } => self
+                        .workspace
+                        .tabs
+                        .iter()
+                        .find(|tab| !tab.scratch && tab.path == std::path::Path::new(path))
+                        .and_then(|tab| tab.state.as_ref())
+                        .map(|state| state.read(cx).text().clone()),
+                    _ => None,
+                };
                 let writes = matches!(action, Action::GitWrite { .. } | Action::Edit { .. });
                 if matches!(&action,Action::GitWrite{action,..} if matches!(action.as_str(),"branch"|"switch"))
                     && self.workspace.tabs.iter().any(|t| t.dirty)
@@ -522,25 +641,45 @@ impl ForgeShell {
                     );
                     return;
                 }
+                let write_guard = writes.then(|| self.project.begin_agent_write());
+                let changed_root = writes.then(|| root.clone());
                 cx.spawn(async move |this, cx| {
                     let result = cx
                         .background_executor()
                         .spawn(async move {
+                            let _write_guard = write_guard;
                             if cancel.load(Ordering::Relaxed) {
                                 return Err("Cancelled".into());
                             }
                             match &action {
-                                Action::Edit { .. } => files::apply(&root, &patches),
-                                Action::GitRead { .. } | Action::GitWrite { .. } => {
-                                    project_tools::git_tool(&root, &action)
-                                        .map_err(|e| e.to_string())
+                                Action::Read { path, start } => {
+                                    files::inspect(&root, path, live, Some(start), &cancel)
                                 }
+                                Action::Outline { path } => {
+                                    files::inspect(&root, path, live, None, &cancel)
+                                }
+                                Action::Edit { .. } => match prepared {
+                                    Prepared::Files(patches) => {
+                                        files::apply(&root, &patches, &cancel)
+                                    }
+                                    _ => Err("Missing file review.".into()),
+                                },
+                                Action::GitWrite { .. } => match prepared {
+                                    Prepared::Git(review) => {
+                                        review.apply(&root).map_err(|e| e.to_string())
+                                    }
+                                    _ => Err("Missing Git review.".into()),
+                                },
+                                Action::GitRead { .. } => project_tools::git_tool(&root, &action)
+                                    .map_err(|e| e.to_string()),
                                 _ => files::explore(&root, &action, &cancel),
                             }
                         })
                         .await;
                     let _ = this.update(cx, |s, cx| {
-                        if s.active_agent(id) && writes {
+                        // Even an interrupted batch can have completed writes.
+                        // Refresh the originating workspace, never a new one.
+                        if changed_root.is_some() && s.workspace.root == changed_root {
                             s.workspace.refresh_after_git();
                             s.refresh_git(cx);
                         }
@@ -555,25 +694,53 @@ impl ForgeShell {
                 match editor::checked_file(&root, &path) {
                     Ok(_) => {
                         self.workspace.select(&path, false);
-                        self.ui.jump =
-                            Some((line.parse::<u32>().unwrap_or(1).saturating_sub(1), 0));
-                        Ok(format!("Opened {}", path.display()))
+                        match self.workspace.current().map(|tab| &tab.surface) {
+                            Some(editor::Surface::Text) => {
+                                self.ui.jump =
+                                    Some((line.parse::<u32>().unwrap_or(1).saturating_sub(1), 0));
+                                Ok(format!("Opened {} at line {line}", path.display()))
+                            }
+                            Some(editor::Surface::Unavailable(error)) => Err(error.clone()),
+                            _ => Err("Choose a text file to navigate by line.".into()),
+                        }
                     }
                     Err(e) => Err(e.to_string()),
                 }
             }
+            Action::Editor {
+                view: EditorView::Tabs,
+            } => Ok(editor_context::tabs(&self.workspace)),
+            Action::Editor {
+                view: EditorView::Selection,
+            } => editor_context::selection(&self.workspace, cx),
             Action::Problems {} => {
-                let items = self
-                    .ui
-                    .outline
-                    .problems()
-                    .map(|item| format!("{} {}", item.detail, item.label))
-                    .collect::<Vec<_>>();
-                Ok(if items.is_empty() {
-                    "No active editor diagnostics are available.".into()
+                let outline = &self.ui.outline;
+                let current = self.workspace.current().filter(|tab| {
+                    !tab.scratch
+                        && tab.path.to_str().is_some_and(|p| {
+                            files::visible(&p.replace(std::path::MAIN_SEPARATOR, "/"))
+                        })
+                });
+                if let Some(tab) = current
+                    && let Some(state) = &tab.state
+                    && outline.matches(state)
+                {
+                    if let Some(error) = &outline.message {
+                        Err(error.clone())
+                    } else {
+                        let items = outline
+                            .problems()
+                            .map(|item| format!("{} {}", item.detail, item.label))
+                            .collect::<Vec<_>>();
+                        Ok(if items.is_empty() {
+                            format!("{} • No syntax errors reported.", tab.path.display())
+                        } else {
+                            format!("{}\n{}", tab.path.display(), items.join("\n"))
+                        })
+                    }
                 } else {
-                    items.join("\n")
-                })
+                    Err("No current diagnostics. Use outline_file on a project file to check its syntax.".into())
+                }
             }
             Action::Shell { command } => {
                 self.start_project_task(command, false, cx);
@@ -584,7 +751,18 @@ impl ForgeShell {
                 Err("Could not start command.".into())
             }
             Action::GitHubRead { .. } | Action::GitHubWrite { .. } => {
-                self.agent_github(id, action, cx);
+                if let Prepared::Issue(query) = prepared {
+                    self.dispatch_hub(*query, Some(id), cx);
+                    return;
+                }
+                if matches!(&action, Action::GitHubRead { action, .. } if action == "view") {
+                    self.ui.models.agent.as_mut().unwrap().issue = None;
+                }
+                let reviewed_tip = match prepared {
+                    Prepared::Transfer(tip) => Some(tip),
+                    _ => None,
+                };
+                self.agent_github(id, action, reviewed_tip, cx);
                 return;
             }
             Action::Collaborate { text } => self.agent_team_draft(text),
@@ -602,22 +780,7 @@ impl ForgeShell {
                     .ui
                     .extensions
                     .registry()
-                    .map(|r| {
-                        r.enabled()
-                            .map(|(id, data)| {
-                                format!(
-                                    "{} • templates: {}",
-                                    id,
-                                    data.templates
-                                        .iter()
-                                        .map(|t| t.name.clone())
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
+                    .map(extension_list::describe)
                     .ok_or("Extension registry not ready.".into()),
                 _ => {
                     if let Some((_, template)) = self

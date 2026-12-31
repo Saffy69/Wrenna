@@ -16,7 +16,9 @@ fn embed_windows_resources() {
     use std::{env, fs, path::PathBuf};
 
     const ARTWORK: &str = "../../assets/appearance/wrenna.png";
+    const SIERRA: &str = "../../examples/Sierra/assets/alpine.webp";
     println!("cargo:rerun-if-changed={ARTWORK}");
+    println!("cargo:rerun-if-changed={SIERRA}");
     println!("cargo:rerun-if-changed=wrenna.rc.in");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let artwork = image::open(ARTWORK).expect("load Wrenna icon");
@@ -29,6 +31,19 @@ fn embed_windows_resources() {
     IcoEncoder::new(fs::File::create(out.join("wrenna.ico")).unwrap())
         .encode_images(&frames)
         .expect("write Wrenna icon");
+
+    // The NSIS welcome and finish panel is 164 × 314 at 100% scaling.
+    // Composite the original app icon over Sierra at twice that resolution.
+    let mut panel = image::open(SIERRA)
+        .expect("load Sierra illustration")
+        .resize_to_fill(328, 628, FilterType::Lanczos3)
+        .to_rgba8();
+    let mark = artwork.resize_exact(160, 160, FilterType::Lanczos3);
+    image::imageops::overlay(&mut panel, &mark, 84, 234);
+    image::DynamicImage::from(panel)
+        .into_rgb8()
+        .save(out.join("wrenna-setup.bmp"))
+        .expect("write Wrenna setup artwork");
 
     let version = env!("CARGO_PKG_VERSION");
     let numbers = concat!(

@@ -4,11 +4,13 @@ mod auth;
 mod profile;
 mod repositories;
 mod transfer;
-pub use repositories::{Operation, RepositoryRequest, RepositoryRow};
-pub use transfer::{local_compare, local_history, origin, transfer};
+pub use repositories::{
+    ChangedFile, IssueContent, Operation, PullRequest, RepositoryRequest, RepositoryRow,
+};
+pub use transfer::{local_branch_tip, local_compare, local_history, origin, transfer};
 
 pub use auth::{DevicePrompt, Session, SessionStore, VERIFICATION_URL, configured_client_id};
-pub use profile::{Activity, ActivityKind, Profile, Repository, Source};
+pub use profile::{Activity, ActivityKind, Profile, Repository, RepositoryAccess, Source};
 pub use tokio_util::sync::CancellationToken;
 
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -26,8 +28,18 @@ pub enum GitHubError {
     InvalidUsername,
     #[error("Check the repository, branch, issue number and required fields.")]
     InvalidOperation,
+    #[error("Change the title or description before reviewing the edit.")]
+    UnchangedIssue,
+    #[error(
+        "Someone changed a field you edited. Copy your draft, then reopen Edit title and body to load the latest version."
+    )]
+    IssueChanged,
     #[error("GitHub could not apply this change. Refresh and check the details.")]
     Conflict,
+    #[error("The pull request changed during review. Reload the changed files before continuing.")]
+    PullChanged,
+    #[error("Enter the full base and head commit SHAs from the pull request review.")]
+    MissingReviewCommit,
     #[error("Enter the public client ID of a GitHub app with device flow enabled.")]
     InvalidClient,
     #[error("Enable device flow in the GitHub app settings.")]
@@ -96,6 +108,17 @@ impl GitHub {
     }
 
     async fn body(&self, request: RequestBuilder, limit: usize, oauth: bool) -> Result<Vec<u8>> {
+        self.body_with_headers(request, limit, oauth)
+            .await
+            .map(|(body, _)| body)
+    }
+
+    async fn body_with_headers(
+        &self,
+        request: RequestBuilder,
+        limit: usize,
+        oauth: bool,
+    ) -> Result<(Vec<u8>, reqwest::header::HeaderMap)> {
         let mut response = (self.send)(request).await.map_err(transport_error)?;
         match response.status() {
             StatusCode::OK => (),
@@ -136,6 +159,7 @@ impl GitHub {
         {
             return Err(GitHubError::Response);
         }
+        let headers = response.headers().clone();
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
             if chunk.len() > limit - body.len() {
@@ -143,7 +167,7 @@ impl GitHub {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(body)
+        Ok((body, headers))
     }
 
     async fn json<T: DeserializeOwned>(

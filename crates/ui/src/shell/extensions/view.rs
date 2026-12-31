@@ -274,7 +274,7 @@ impl ForgeShell {
                     .justify_center()
                     .aria_label("Command palette")
                     .tooltip(u.hint("Command palette  ·  Ctrl K"))
-                    .child(u.icon("wrenna", 30.)),
+                    .child(u.brand(35.)),
             )
             .child(div().h(u.p(if compact { 9. } else { 29. })).flex_none());
         for (icon, label, view, command) in chrome::NAV {

@@ -3,16 +3,42 @@ use gpui::{HighlightStyle, StyledText};
 use gpui_component::input::Input as TextInput;
 use std::{cell::Cell, rc::Rc};
 
-const LINE: f32 = 18.;
 const BAR: f32 = 29.;
+const INSET: f32 = 8.;
+const FAMILY: &str = "JetBrains Mono";
+
 fn font(u: &Ui) -> f32 {
     (13. * u.type_scale).clamp(11., 15.)
 }
 
-pub(super) fn dimensions(u: &Ui, width: f32, height: f32, split: bool) -> (u16, u16) {
-    let width = if split { width * 0.5 } else { width };
-    let rows = (height - BAR - if height < 150. { 33. } else { 38. } - 3.) / LINE;
-    let cols = (width - 22.) / (font(u) * 0.6);
+fn line_height(u: &Ui) -> Pixels {
+    u.p(font(u) + 5.)
+}
+
+fn monospace() -> gpui::FontFeatures {
+    static FEATURES: std::sync::OnceLock<gpui::FontFeatures> = std::sync::OnceLock::new();
+    FEATURES
+        .get_or_init(gpui::FontFeatures::disable_ligatures)
+        .clone()
+}
+
+pub(super) fn cell_advance(u: &Ui, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let mut font_spec = gpui::font(FAMILY);
+    font_spec.features = monospace();
+    let id = text.resolve_font(&font_spec);
+    text.advance(id, u.p(font(u)), '0')
+        .map(|size| size.width)
+        .ok()
+        .filter(|width| *width > px(0.))
+        .unwrap_or_else(|| u.p(font(u) * 0.6))
+}
+
+pub(super) fn dimensions(u: &Ui, width: f32, height: f32, advance: Pixels) -> (u16, u16) {
+    let width = u.p(width);
+    let height = u.p(height - BAR - if height < 150. { 33. } else { 38. });
+    let rows = height / line_height(u);
+    let cols = (width - u.p(INSET) - px(1.)) / advance;
     (
         rows.floor().clamp(2., 80.) as u16,
         cols.floor().clamp(8., 320.) as u16,
@@ -124,15 +150,19 @@ impl ForgeShell {
         let (rows, cols) = tab.parser.screen().size();
         let origin = Rc::new(Cell::new(gpui::point(px(0.), px(0.))));
         let painted = origin.clone();
-        let line_h = u.p(LINE);
-        let advance = u.p(font(u) * 0.6);
-        let to_cell = move |position: gpui::Point<Pixels>| {
+        let line_h = line_height(u);
+        let advance = cell_advance(u, cx);
+        let inset = u.p(INSET) + px(1.);
+        let to_cell = move |position: gpui::Point<Pixels>, boundary: bool| {
             let delta = position - origin.get();
             let r = (delta.y / line_h).floor() as u16;
-            let c = ((delta.x - px(8.)) / advance).round() as u16;
+            let x = (delta.x - inset) / advance;
+            let c = if boundary { x.round() } else { x.floor() } as u16;
             (r.min(rows - 1), c.min(cols))
         };
         let down = to_cell.clone();
+        let up = to_cell.clone();
+        let wheel = to_cell.clone();
         let mut pane = col()
             .relative()
             .min_w_0()
@@ -146,9 +176,10 @@ impl ForgeShell {
             } else {
                 u.hairline()
             })
-            .pl(px(8.))
+            .pl(u.p(INSET))
             .cursor_text()
-            .font_family("JetBrains Mono")
+            .font_family(FAMILY)
+            .font_features(monospace())
             .text_size(u.p(font(u)))
             .line_height(line_h)
             .child(
@@ -168,26 +199,64 @@ impl ForgeShell {
                         if let Some(f) = &t.focus {
                             f.focus(w, cx);
                         }
-                        let pos = down(e.position);
-                        t.tabs[i].selection = Some((pos, pos));
+                        let tab = &mut t.tabs[i];
+                        let pos = down(e.position, false);
+                        tab.mouse_pressed =
+                            !e.modifiers.shift && tab.mouse(pointer::Action::Press, pos);
+                        tab.last_motion = Some(pos);
+                        tab.selection = (!tab.mouse_pressed).then(|| {
+                            pointer::select(
+                                tab.parser.screen(),
+                                down(e.position, e.click_count == 1),
+                                e.click_count,
+                            )
+                        });
                         cx.notify();
                     }
                 }),
             )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |s, e: &gpui::MouseUpEvent, _, _| {
+                    if let Some(tab) = s.project.terminals.current().filter(|tab| tab.id == id) {
+                        tab.release(up(e.position, false));
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |s, _: &gpui::MouseUpEvent, _, _| {
+                    if let Some(tab) = s.project.terminals.current().filter(|tab| tab.id == id) {
+                        tab.release(tab.last_motion.unwrap_or_default());
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(move |s, e: &gpui::MouseMoveEvent, _, cx| {
+                let Some(tab) = s.project.terminals.current().filter(|tab| tab.id == id) else {
+                    return;
+                };
                 if e.dragging()
-                    && let Some(tab) = s.project.terminals.current()
-                    && tab.id == id
                     && let Some((_, end)) = &mut tab.selection
                 {
-                    *end = to_cell(e.position);
+                    *end = to_cell(e.position, true);
                     cx.notify();
+                } else if !e.modifiers.shift && (tab.mouse_pressed || e.pressed_button.is_none()) {
+                    let pos = to_cell(e.position, false);
+                    if tab.last_motion != Some(pos) {
+                        let action = if tab.mouse_pressed {
+                            pointer::Action::Drag
+                        } else {
+                            pointer::Action::Motion
+                        };
+                        tab.mouse(action, pos);
+                        tab.last_motion = Some(pos);
+                    }
                 }
             }))
             .on_scroll(cx.listener(move |s, e: &gpui::ScrollEvent, _, cx| {
                 if let Some(tab) = s.project.terminals.tabs.iter_mut().find(|tab| tab.id == id) {
                     let delta = e.delta.pixel_delta(line_h).y / line_h;
-                    tab.scroll((delta.abs().ceil() * delta.signum()) as isize);
+                    tab.wheel(delta, wheel(e.position, false), e.modifiers.shift);
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -213,13 +282,32 @@ impl ForgeShell {
                     .px(u.p(10.))
                     .tooltip(u.hint(status.clone())),
             );
-        } else if tab.parser.screen().scrollback() != 0 {
+        }
+        if tab.parser.screen().scrollback() != 0 {
+            let offset = tab.parser.screen().scrollback();
             pane = pane.child(
-                u.sub(format!("↑ {} lines", tab.parser.screen().scrollback()))
-                    .absolute()
-                    .right_0()
-                    .bottom_0()
-                    .bg(u.bg_surface),
+                u.hit(format!("term-latest-{id}"), cx, move |s, _| {
+                    let t = &mut s.project.terminals;
+                    if let Some(i) = t.tabs.iter().position(|tab| tab.id == id) {
+                        t.select(i);
+                        t.tabs[i].scroll(-(SCROLLBACK as isize));
+                    }
+                })
+                .role(gpui::Role::Button)
+                .aria_label("Jump to latest output")
+                .tooltip(u.hint("Jump to latest output"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .absolute()
+                .right(u.p(8.))
+                .bottom(u.p(if tab.status.is_some() { 21. } else { 4. }))
+                .gap(u.p(4.))
+                .px(u.p(8.))
+                .py(u.p(3.))
+                .bg(u.bg_elevated)
+                .border_1()
+                .border_color(u.hairline())
+                .child(u.mark("down", 13., u.active()))
+                .child(u.label(format!("{offset} below"), 12., u.active())),
             );
         }
         pane
@@ -232,10 +320,50 @@ impl ForgeShell {
     ) -> Div {
         let t = &self.project.terminals;
         let mut body = col()
+            .relative()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
             .when_some(t.focus.as_ref(), |d, f| d.track_focus(f));
+        if t.tabs.is_empty() {
+            return body.child(
+                col()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(u.p(8.))
+                    .child(
+                        u.hit("pty-launch", cx, |s, cx| s.start_terminal(false, cx))
+                            .aria_label("Start interactive shell")
+                            .tooltip(u.hint("Start interactive shell  ·  Ctrl `"))
+                            .gap(u.p(7.))
+                            .px(u.p(12.))
+                            .h(u.p(34.))
+                            .bg(u.select())
+                            .child(u.mark("log", 16., u.active()))
+                            .child(
+                                u.label("Start interactive shell", 13., u.active())
+                                    .font_weight(FontWeight::MEDIUM),
+                            )
+                            .child(
+                                u.sub("Ctrl `")
+                                    .ml(u.p(4.))
+                                    .px(u.p(5.))
+                                    .py(u.p(2.))
+                                    .rounded(u.p(4.))
+                                    .bg(u.bg_surface),
+                            ),
+                    )
+                    .when_some(t.message.as_ref(), |d, message| {
+                        d.child(
+                            u.sub(message.clone())
+                                .text_color(u.status_warning)
+                                .px(u.p(12.))
+                                .text_ellipsis(),
+                        )
+                    }),
+            );
+        }
         let mut bar = row()
             .h(u.p(BAR))
             .w_full()
@@ -258,7 +386,16 @@ impl ForgeShell {
                     if let Some(tab) = t.tabs.get(t.index)
                         && !tab.matches.is_empty()
                     {
-                        format!("{} / {}", tab.found + 1, tab.matches.len())
+                        format!(
+                            "{} / {}{}",
+                            tab.found + 1,
+                            tab.matches.len().min(search::LIMIT),
+                            if tab.matches.len() > search::LIMIT {
+                                "+"
+                            } else {
+                                ""
+                            }
+                        )
                     } else {
                         "0 matches".to_owned()
                     },
@@ -270,7 +407,17 @@ impl ForgeShell {
                             tab.jump(step);
                         }
                     })
-                    .size(u.p(24.)),
+                    .size(u.p(24.))
+                    .aria_label(if step < 0 {
+                        "Previous match"
+                    } else {
+                        "Next match"
+                    })
+                    .tooltip(u.hint(if step < 0 {
+                        "Previous match  ·  Shift Enter"
+                    } else {
+                        "Next match  ·  Enter"
+                    })),
                 );
             }
             bar = bar.child(
@@ -285,6 +432,9 @@ impl ForgeShell {
         } else {
             let mut tabs = row()
                 .id("shell-tabs")
+                .role(gpui::Role::TabList)
+                .aria_label("Interactive shells")
+                .track_scroll(&t.tab_scroll)
                 .min_w_0()
                 .flex_1()
                 .gap(u.p(4.))
@@ -301,7 +451,23 @@ impl ForgeShell {
                     .px(u.p(8.))
                     .gap(u.p(5.))
                     .flex_none()
+                    .role(gpui::Role::Tab)
+                    .aria_label(tab.title.clone())
                     .aria_selected(t.index == i)
+                    .when(t.index != i, |d| {
+                        d.tooltip(u.hint("Shift-click to view beside the current shell"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, event: &gpui::MouseDownEvent, _, cx| {
+                                    let t = &mut s.project.terminals;
+                                    if event.modifiers.shift && t.index != i && i < t.tabs.len() {
+                                        t.split = Some(i);
+                                        t.select(i);
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                    })
                     .child(u.dot(
                         6.,
                         if tab.status.is_some() {
@@ -316,45 +482,65 @@ impl ForgeShell {
                 );
             }
             bar = bar.child(tabs);
-            if !t.tabs.is_empty() {
-                for (id, icon, label) in [
-                    (
-                        "split",
-                        "split",
-                        if t.split.is_some() {
-                            "Collapse split"
-                        } else {
-                            "Split terminal"
-                        },
-                    ),
-                    ("search", "search", "Find in scrollback  ·  Ctrl Shift F"),
-                    ("copy", "copy", "Copy selection or screen  ·  Ctrl Shift C"),
-                    ("paste", "doc", "Paste  ·  Ctrl Shift V"),
-                    ("signal", "stop", "Interrupt foreground process  ·  Ctrl C"),
-                    ("close", "delete", "Terminate active shell  ·  Ctrl Shift W"),
-                ] {
-                    bar = bar.child(
-                        u.button(format!("pty-{id}"), icon, cx, move |s, cx| {
-                            let t = &mut s.project.terminals;
-                            match id {
-                                "split" if t.split.is_some() => t.split = None,
-                                "split" => s.start_terminal(true, cx),
-                                "search" => t.searching = true,
-                                "copy" => t.copy(cx),
-                                "paste" => t.paste(cx),
-                                "signal" => {
-                                    if let Some(tab) = t.current() {
-                                        tab.send(vec![3]);
-                                    }
-                                }
-                                _ => t.close(),
+            let mac = cx.platform_info().os == gpui::OperatingSystem::Mac;
+            for (id, icon, label) in [
+                (
+                    "split",
+                    "split",
+                    if t.split.is_some() {
+                        "Collapse split  ·  Ctrl Shift D"
+                    } else {
+                        "Split terminal  ·  Ctrl Shift D"
+                    },
+                ),
+                (
+                    "search",
+                    "search",
+                    if mac {
+                        "Find in scrollback  ·  ⌘ F"
+                    } else {
+                        "Find in scrollback  ·  Ctrl Shift F"
+                    },
+                ),
+                (
+                    "copy",
+                    "copy",
+                    if mac {
+                        "Copy selection or screen  ·  ⌘ C"
+                    } else {
+                        "Copy selection or screen  ·  Ctrl Shift C"
+                    },
+                ),
+                (
+                    "paste",
+                    "doc",
+                    if mac {
+                        "Paste  ·  ⌘ V"
+                    } else {
+                        "Paste  ·  Ctrl Shift V"
+                    },
+                ),
+                ("signal", "stop", "Interrupt foreground process  ·  Ctrl C"),
+                ("close", "delete", "Terminate active shell  ·  Ctrl Shift W"),
+            ] {
+                bar = bar.child(
+                    u.button(format!("pty-{id}"), icon, cx, move |s, cx| {
+                        let t = &mut s.project.terminals;
+                        match id {
+                            "split" => s.toggle_terminal_split(cx),
+                            "search" => t.searching = true,
+                            "copy" => t.copy(cx),
+                            "paste" => t.paste(cx),
+                            "signal" => {
+                                t.send(vec![3]);
                             }
-                        })
-                        .size(u.p(24.))
-                        .aria_label(label)
-                        .tooltip(u.hint(label)),
-                    );
-                }
+                            _ => t.close(),
+                        }
+                    })
+                    .size(u.p(24.))
+                    .aria_label(label)
+                    .tooltip(u.hint(label)),
+                );
             }
             bar = bar.child(
                 u.button("pty-new", "plus", cx, |s, cx| s.start_terminal(false, cx))
@@ -364,44 +550,54 @@ impl ForgeShell {
             );
         }
         body = body.child(bar);
-        if let Some(message) = &t.message {
-            body = body.child(
-                u.sub(message.clone())
-                    .text_color(u.status_warning)
-                    .px(u.p(8.)),
-            );
-        }
-        if t.tabs.is_empty() {
-            return body.child(
-                row().flex_1().justify_center().child(
-                    u.hit("pty-launch", cx, |s, cx| s.start_terminal(false, cx))
-                        .gap(u.p(7.))
-                        .px(u.p(14.))
-                        .h(u.p(32.))
-                        .bg(u.select())
-                        .child(u.mark("log", 16., u.active()))
-                        .child(u.label("Start interactive shell", 13., u.active())),
-                ),
-            );
-        }
         let (left, right) = if let Some(i) = t.split {
             (t.index.min(i), Some(t.index.max(i)))
         } else {
             (t.index, None)
         };
-        body.child(
-            row()
-                .min_h_0()
-                .flex_1()
-                .child(self.terminal_pane(u, left, cx))
-                .when_some(right, |d, i| d.child(self.terminal_pane(u, i, cx))),
-        )
+        let mut panes = row().min_h_0().flex_1();
+        if let Some(right) = right {
+            let (area, ratio) = self.terminal_split();
+            panes = panes
+                .child(
+                    row()
+                        .flex_none()
+                        .h_full()
+                        .w(u.p(area.0 * ratio))
+                        .child(self.terminal_pane(u, left, cx)),
+                )
+                .child(self.resize(u, Edge::Terminal(area), ratio, cx))
+                .child(self.terminal_pane(u, right, cx));
+        } else {
+            panes = panes.child(self.terminal_pane(u, left, cx));
+        }
+        body.child(panes)
+            .when_some(t.message.as_ref(), |d, message| {
+                d.child(
+                    u.sub(message.clone())
+                        .absolute()
+                        .right(u.p(8.))
+                        .bottom(u.p(7.))
+                        .rounded(u.p(6.))
+                        .text_color(u.status_warning)
+                        .bg(u.bg_elevated)
+                        .px(u.p(8.))
+                        .py(u.p(3.)),
+                )
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn narrow_terminals_keep_both_shells_visible() {
+        assert_eq!(SplitArea(300.).terminal_ratio(0.9), 0.5);
+        assert_eq!(SplitArea(640.).terminal_ratio(0.1), 0.25);
+        assert_eq!(SplitArea(640.).terminal_ratio(0.9), 0.75);
+        assert_eq!(SplitArea(1200.).terminal_ratio(0.4), 0.4);
+    }
     #[test]
     fn xterm_cube_and_gray_ramp() {
         assert_eq!(indexed(16, false), 0);

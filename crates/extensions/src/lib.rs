@@ -272,6 +272,11 @@ impl Registry {
         &self.unreadable
     }
 
+    /// Local installations, including disabled, damaged and retired packs.
+    pub fn installed(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| e.installed().is_some())
+    }
+
     pub fn enabled(&self) -> impl Iterator<Item = (&str, &Contributions)> {
         self.entries
             .iter()

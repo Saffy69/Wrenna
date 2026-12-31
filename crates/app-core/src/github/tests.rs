@@ -374,3 +374,334 @@ async fn repository_scope_is_separate_and_requests_are_origin_bound() {
     assert_eq!(result[0].key, "27");
     assert!(result[0].pull);
 }
+
+const BASE: &str = "babababababababababababababababababababa";
+const HEAD: &str = "abababababababababababababababababababab";
+const UPDATED: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+fn pull_reply(head: &str) -> Response {
+    reply(
+        200,
+        json!({
+            "title": "Improve review", "body": "Review the patch", "number": 27,
+            "state": "open", "additions": 3, "deletions": 1, "changed_files": 1,
+            "base": {"label": "owner:main", "sha": BASE},
+            "head": {"label": "contributor:topic", "sha": head},
+        }),
+    )
+}
+
+fn pull_request(operation: Operation) -> RepositoryRequest {
+    RepositoryRequest {
+        operation,
+        repo: "owner/project".into(),
+        target: "27".into(),
+        ..Default::default()
+    }
+}
+
+fn fixture_session() -> Session {
+    Session(Arc::new(SecretValue::new("fixture-only")))
+}
+
+#[tokio::test]
+async fn editing_an_issue_preserves_unmodified_fields_and_the_full_original_body() {
+    let long_body = "a".repeat(61_000);
+    let body = long_body.clone();
+    let api = fixture(move |request| {
+        assert_eq!(request.url().path(), "/repos/owner/project/issues/27");
+        if request.method() == "GET" {
+            return reply(200, json!({"number":27,"title":"Existing","body":body}));
+        }
+        assert_eq!(request.method(), "PATCH");
+        let patch: serde_json::Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(
+            patch == json!({"title":"Renamed"}) || patch == json!({"body":""}),
+            "only changed fields should be sent",
+        );
+        reply(200, json!({"number":27,"title":"Renamed","body":""}))
+    });
+    let session = fixture_session();
+    let mut request = pull_request(Operation::View);
+    let rows = api.repositories(&session, &request).await.unwrap();
+    let original = rows[0].content.clone().unwrap();
+    assert_eq!(original.body, long_body);
+    assert!(rows[0].detail.len() < original.body.len());
+    request.operation = Operation::Edit;
+    request.title = original.title.clone();
+    request.body = original.body.clone();
+    request.original = Some(original);
+    assert_eq!(request.validate(), Err(GitHubError::UnchangedIssue));
+    request.title = "Renamed".into();
+    api.repositories(&session, &request).await.unwrap();
+    request.title = "Existing".into();
+    request.body.clear();
+    api.repositories(&session, &request).await.unwrap();
+}
+
+#[tokio::test]
+async fn issue_edits_check_only_the_fields_being_replaced() {
+    let mut request = pull_request(Operation::Edit);
+    request.original = Some(IssueContent {
+        title: "Before".into(),
+        body: "Original".into(),
+    });
+    request.title = "After".into();
+    request.body = "Original".into();
+    let api = fixture(|req| {
+        assert_eq!(req.method(), "GET");
+        assert_eq!(req.url().path(), "/repos/owner/project/issues/27");
+        reply(
+            200,
+            json!({"number":27,"title":"Other edit","body":"Original"}),
+        )
+    });
+    assert_eq!(
+        api.repositories(&fixture_session(), &request)
+            .await
+            .unwrap_err(),
+        GitHubError::IssueChanged,
+    );
+    // A different title does not prevent updating the unchanged body.
+    request.title = "Before".into();
+    request.body = "New description".into();
+    let api = fixture(|req| {
+        if req.method() == "GET" {
+            return reply(
+                200,
+                json!({"number":27,"title":"Other edit","body":"Original"}),
+            );
+        }
+        assert_eq!(req.method(), "PATCH");
+        let patch: serde_json::Value =
+            serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(patch, json!({"body":"New description"}));
+        reply(
+            200,
+            json!({"number":27,"title":"Other edit","body":"New description"}),
+        )
+    });
+    let rows = api
+        .repositories(&fixture_session(), &request)
+        .await
+        .unwrap();
+    let content = rows[0].content.as_ref().unwrap();
+    assert_eq!(content.title, "Other edit");
+    assert_eq!(content.body, "New description");
+}
+
+#[tokio::test]
+async fn a_commit_or_branch_can_be_inspected_directly_or_compared_with_a_fork() {
+    let mut request = RepositoryRequest {
+        operation: Operation::Compare,
+        repo: "owner/project".into(),
+        head: "feature/ui".into(),
+        page: 2,
+        ..Default::default()
+    };
+    let api = fixture(|req| {
+        assert_eq!(req.method(), "GET");
+        assert_eq!(req.url().host_str(), Some("api.github.com"));
+        assert_eq!(
+            req.url().path(),
+            "/repos/owner/project/commits/feature%2Fui"
+        );
+        assert_eq!(req.url().query(), Some("per_page=30&page=2"));
+        reply(
+            200,
+            json!({
+                "sha": HEAD, "commit": {"message": "Fix navigation\n\nMore detail."},
+                "files": [{"filename":"ui.rs","patch":"+focus()","additions":1}]
+            }),
+        )
+    });
+    let rows = api
+        .repositories(&fixture_session(), &request)
+        .await
+        .unwrap();
+    assert_eq!(rows[0].key, HEAD);
+    assert_eq!(rows[0].title, "Fix navigation");
+    assert_eq!(rows[1].file.as_ref().unwrap().path, "ui.rs");
+    assert_eq!(rows[1].detail, "+focus()");
+    request.head = "contributor:feature/ui".into();
+    assert!(request.validate().is_err());
+    request.base = "main".into();
+    let api = fixture(|req| {
+        assert_eq!(
+            req.url().path(),
+            "/repos/owner/project/compare/main...contributor:feature%2Fui"
+        );
+        assert!(req.url().query().is_none());
+        reply(
+            200,
+            json!({"status":"ahead","ahead_by":1,"total_commits":1,"files":[]}),
+        )
+    });
+    let rows = api
+        .repositories(&fixture_session(), &request)
+        .await
+        .unwrap();
+    assert!(rows[0].title.contains("1 ahead"));
+    request.operation = Operation::Pull;
+    request.title = "Improve UI".into();
+    assert!(request.validate().is_ok());
+    for invalid in ["a/b:topic", "user:", ":branch", "a:b:branch", "org:../main"] {
+        request.head = invalid.into();
+        assert!(request.validate().is_err());
+    }
+}
+
+#[tokio::test]
+async fn changed_files_are_returned_with_their_verified_commit_and_rename() {
+    let api = fixture(|req| {
+        assert_eq!(req.url().host_str(), Some("api.github.com"));
+        match req.url().path() {
+            "/repos/owner/project/pulls/27" => pull_reply(HEAD),
+            "/repos/owner/project/pulls/27/files" => {
+                assert_eq!(req.url().query(), Some("per_page=30&page=1"));
+                reply(
+                    200,
+                    json!([{
+                        "filename": "src/new.rs", "previous_filename": "src/old.rs",
+                        "status": "renamed", "additions": 3, "deletions": 1,
+                        "patch": "@@ -1,1 +1,3 @@\n-old\n+new\n+code\n+here",
+                    }]),
+                )
+            }
+            other => panic!("unexpected request {other}"),
+        }
+    });
+    let rows = api
+        .repositories(&fixture_session(), &pull_request(Operation::Review))
+        .await
+        .unwrap();
+    let pull = rows[0].pull_request.as_ref().unwrap();
+    assert_eq!(
+        (&*pull.base, &*pull.head),
+        ("owner:main", "contributor:topic")
+    );
+    assert_eq!((&*pull.base_sha, &*pull.head_sha), (BASE, HEAD));
+    assert_eq!(pull.changed_files, 1);
+    let file = rows[1].file.as_ref().unwrap();
+    assert_eq!(file.previous_path.as_deref(), Some("src/old.rs"));
+    assert_eq!(file.status, "renamed");
+    assert!(rows[1].detail.contains("\n-old\n+new\n"));
+}
+
+#[tokio::test]
+async fn a_pull_request_change_during_patch_loading_requires_a_new_review() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = AtomicUsize::new(0);
+    let api = fixture(move |req| match count.fetch_add(1, Ordering::SeqCst) {
+        0 => {
+            assert_eq!(req.url().path(), "/repos/owner/project/pulls/27");
+            pull_reply(HEAD)
+        }
+        1 => {
+            assert_eq!(req.url().path(), "/repos/owner/project/pulls/27/files");
+            reply(200, json!([]))
+        }
+        2 => {
+            assert_eq!(req.url().path(), "/repos/owner/project/pulls/27");
+            pull_reply(UPDATED)
+        }
+        _ => panic!("unexpected retry"),
+    });
+    assert_eq!(
+        api.repositories(&fixture_session(), &pull_request(Operation::Review))
+            .await
+            .unwrap_err(),
+        GitHubError::PullChanged,
+    );
+}
+
+#[tokio::test]
+async fn precise_commit_approval_is_required_and_passed_to_github() {
+    let api = fixture(|req| {
+        if req.method() == "GET" {
+            assert_eq!(req.url().path(), "/repos/owner/project/pulls/27");
+            return pull_reply(HEAD);
+        }
+        let body: serde_json::Value =
+            serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        match req.url().path() {
+            "/repos/owner/project/pulls/27/merge" => {
+                assert_eq!(req.method(), "PUT");
+                assert_eq!(body["sha"], HEAD);
+                reply(200, json!({"merged":true,"sha": UPDATED}))
+            }
+            "/repos/owner/project/pulls/27/reviews" => {
+                assert_eq!(req.method(), "POST");
+                assert_eq!(body["commit_id"], HEAD);
+                assert_eq!(body["event"], "APPROVE");
+                reply(200, json!({"state":"APPROVED","user":{"login":"owner"}}))
+            }
+            other => panic!("unexpected path {other}"),
+        }
+    });
+    let session = fixture_session();
+    for operation in [Operation::Merge, Operation::Approve] {
+        let mut query = pull_request(operation);
+        assert_eq!(
+            api.repositories(&session, &query).await.unwrap_err(),
+            GitHubError::MissingReviewCommit,
+        );
+        query.head = HEAD.to_ascii_uppercase();
+        assert_eq!(
+            api.repositories(&session, &query).await.unwrap_err(),
+            GitHubError::MissingReviewCommit,
+        );
+        query.base = BASE.into();
+        assert_eq!(api.repositories(&session, &query).await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn outdated_merge_commit_never_submits_mutation() {
+    let api = fixture(|req| {
+        assert_eq!(req.method(), "GET");
+        assert_eq!(req.url().path(), "/repos/owner/project/pulls/27");
+        pull_reply(UPDATED)
+    });
+    let mut query = pull_request(Operation::Merge);
+    query.head = HEAD.into();
+    query.base = BASE.into();
+    assert_eq!(
+        api.repositories(&fixture_session(), &query)
+            .await
+            .unwrap_err(),
+        GitHubError::PullChanged,
+    );
+    query.head = UPDATED.into();
+    query.base = HEAD.into();
+    assert_eq!(
+        api.repositories(&fixture_session(), &query)
+            .await
+            .unwrap_err(),
+        GitHubError::PullChanged,
+    );
+}
+
+#[tokio::test]
+async fn signed_in_account_reports_github_confirmed_repo_scope() {
+    for (scopes, expected) in [
+        ("read:user", RepositoryAccess::Profile),
+        ("public_repo, read:user", RepositoryAccess::Public),
+        ("read:user, repo", RepositoryAccess::Private),
+        ("repo_deployment", RepositoryAccess::Profile),
+    ] {
+        let api = fixture(move |req| {
+            if req.url().path() == "/user" {
+                return http::Response::builder()
+                    .header("X-OAuth-Scopes", scopes)
+                    .body(json!({"login":"owner"}).to_string())
+                    .unwrap()
+                    .into();
+            }
+            reply(200, json!([]))
+        });
+        let profile = api.me(&fixture_session()).await.unwrap();
+        assert_eq!(profile.repository_access, expected);
+    }
+}

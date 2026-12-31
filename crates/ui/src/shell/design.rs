@@ -175,7 +175,6 @@ impl Ui {
     }
     pub fn icon(&self, name: &str, size: f32) -> gpui::Svg {
         let tint = match name {
-            "wrenna" => self.text_primary,
             "success" => self.status_success,
             "warning" => self.status_warning,
             "error" => self.status_error,
@@ -192,6 +191,17 @@ impl Ui {
             .size(self.p(size).round())
             .flex_none()
             .text_color(tint)
+    }
+    /// The app and the installer share the same theme-aware Wrenna artwork.
+    pub fn brand(&self, size: f32) -> gpui::Img {
+        img(if self.light() {
+            "wrenna.png"
+        } else {
+            "wrenna-dark.png"
+        })
+        .size(self.p(size).round())
+        .flex_none()
+        .object_fit(ObjectFit::Contain)
     }
     pub fn avatar(&self, index: usize, size: f32) -> gpui::Img {
         img(format!("person{index}.png"))

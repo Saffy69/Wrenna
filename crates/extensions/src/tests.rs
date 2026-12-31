@@ -167,6 +167,7 @@ fn fresh_profile_is_read_only_and_uses_no_network() {
     let (dir, registry) = fresh();
     assert_eq!(registry.source(), CatalogSource::Bundled);
     assert_eq!(registry.entries().len(), bundled_catalog().len());
+    assert_eq!(registry.installed().count(), 0);
     assert_eq!(registry.enabled().count(), 0);
     assert!(registry.entries().iter().all(|e| e.installed().is_none()));
     assert!(fs::read_dir(dir.path()).unwrap().next().is_none());
@@ -219,6 +220,13 @@ fn enabled_actions_restart_disable_remove_and_isolate_profiles() {
     let count = registry.enabled().count();
     let disabled = registry.set_enabled(RUST, false).unwrap().reload().unwrap();
     assert_eq!(disabled.enabled().count(), count - 1);
+    assert_eq!(
+        disabled
+            .installed()
+            .map(|entry| (entry.id(), entry.enabled()))
+            .collect::<HashSet<_>>(),
+        HashSet::from([(RUST, false), (PYTHON, true)])
+    );
     assert!(!disabled.entry(RUST).unwrap().enabled());
     assert!(disabled.snippets("Rust").all(|(id, _)| id != RUST));
     assert!(disabled.templates().all(|(id, _)| id != RUST));
@@ -226,6 +234,10 @@ fn enabled_actions_restart_disable_remove_and_isolate_profiles() {
     let enabled = disabled.set_enabled(RUST, true).unwrap();
     assert_eq!(enabled.enabled().count(), count);
     let removed = enabled.remove(RUST).unwrap().reload().unwrap();
+    assert_eq!(
+        removed.installed().map(Entry::id).collect::<Vec<_>>(),
+        [PYTHON]
+    );
     assert!(removed.entry(RUST).unwrap().installed().is_none());
     assert!(matches!(removed.remove(RUST), Err(Error::Unavailable)));
     let (_dir, independent) = setup();

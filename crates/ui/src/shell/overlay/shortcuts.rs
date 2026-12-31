@@ -283,7 +283,7 @@ impl Ui {
                     ("Toggle glass", "Ctrl Shift G"),
                     ("Toggle sidebar", "Ctrl B"),
                     ("Toggle inspector", "Ctrl Shift B"),
-                    ("Toggle terminal", "Ctrl J / Ctrl `"),
+                    ("Toggle bottom panel", "Ctrl J"),
                     ("Split editor", "Ctrl \\"),
                     ("Full screen", "F11"),
                     ("Quit Wrenna", "Ctrl Q"),
@@ -292,7 +292,49 @@ impl Ui {
                 ],
             ),
             (
-                "Terminal and source control",
+                "Project map",
+                &[
+                    ("Find nodes", "Ctrl F"),
+                    ("Next or previous match", "Enter / Shift Enter"),
+                    ("Move between cards", "← ↑ ↓ →"),
+                    ("Open source or edit a card", "Enter"),
+                    ("Move between the canvas and fields", "Tab / Shift Tab"),
+                    ("New node from the canvas", "Ctrl N"),
+                    ("Link to another card", "Ctrl L · arrows · Enter"),
+                    ("Fit diagram", "Ctrl 0"),
+                    ("Undo or redo a map change", "Ctrl Z / Ctrl Shift Z"),
+                ],
+            ),
+            (
+                "Interactive terminal",
+                &[
+                    ("Start, focus or hide shell", "Ctrl `"),
+                    ("New shell or close active shell", "Ctrl Shift T / W"),
+                    ("Next or previous shell", "Ctrl Tab / Ctrl Shift Tab"),
+                    ("Interrupt foreground job", "Control C"),
+                    (
+                        "Search scrollback",
+                        if os == gpui::OperatingSystem::Mac {
+                            "⌘ F"
+                        } else {
+                            "Ctrl Shift F"
+                        },
+                    ),
+                    ("Next or previous match", "Enter / Shift Enter"),
+                    (
+                        "Copy or paste",
+                        if os == gpui::OperatingSystem::Mac {
+                            "⌘ C / V"
+                        } else {
+                            "Ctrl Shift C / V"
+                        },
+                    ),
+                    ("Scroll by a page", "Shift Page Up / Down"),
+                    ("Select text in a mouse-enabled app", "Shift drag"),
+                ],
+            ),
+            (
+                "Tasks and source control",
                 &[
                     ("Recall a command or return to the draft", "↑ / ↓"),
                     ("Run the command", "Enter"),
@@ -388,6 +430,7 @@ impl Ui {
                     ("Select all occurrences", "Ctrl Shift L"),
                     ("Select next match", "Ctrl D"),
                     ("Add a cursor above or below", "Ctrl Alt ↑ / ↓"),
+                    ("Fold or unfold current region", "Ctrl Alt [ / ]"),
                     ("Fold or unfold all", "Ctrl Shift [ / ]"),
                     (
                         "Duplicate line",
@@ -397,6 +440,8 @@ impl Ui {
                             "Ctrl Shift D / Alt Shift ↑ ↓"
                         },
                     ),
+                    ("Select or extend line selection", "Ctrl L"),
+                    ("Move line up or down", "Alt ↑ / ↓"),
                     ("Delete line", "Ctrl Shift K"),
                     ("Undo", "Ctrl Z"),
                     ("Redo", "Ctrl Y / Ctrl Shift Z"),
@@ -481,7 +526,7 @@ fn reference_keys(keys: &str, os: gpui::OperatingSystem) -> String {
         | "Ctrl Space"
         | "u / Ctrl R"
         | "Ctrl ⌥ ← / →" => keys.into(),
-        "Ctrl J / Ctrl `" => "⌘ J / Ctrl `".into(),
+        "Ctrl `" | "Ctrl Shift T / W" => keys.into(),
         "Ctrl H" => "⌥ ⌘ F".into(),
         "Ctrl Y / Ctrl Shift Z" => "⇧ ⌘ Z".into(),
         "Insert · Ctrl R" => "⌘ R".into(),

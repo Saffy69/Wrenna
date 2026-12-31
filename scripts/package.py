@@ -39,6 +39,12 @@ LICENSES = {
     *ASSET_LICENSES, "Rust-library.html",
     "Crates.txt", "Notices.txt", "Declared-only.txt",
 }
+# A Finder install retains only the app. Keep a signed copy of every notice
+# inside it in addition to the readable files at the root of the ZIP and DMG.
+MAC_NOTICES = {
+    "Wrenna.app/Contents/Resources/Licenses/LICENSE": "LICENSE",
+    **{f"Wrenna.app/Contents/Resources/Licenses/{name}": f"licenses/{name}" for name in LICENSES},
+}
 
 
 def run_text(*args):
@@ -134,7 +140,9 @@ def mac_bundle(root, binary, version):
     app = root / "Wrenna.app"
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
-    (contents / "Resources").mkdir()
+    (contents / "Resources/Licenses").mkdir(parents=True)
+    for bundled, original in MAC_NOTICES.items():
+        shutil.copyfile(root / original, root / bundled)
     shutil.copyfile(binary, root / MAC_EXECUTABLE)
     (root / MAC_EXECUTABLE).chmod(0o755)
     info = {
@@ -194,7 +202,7 @@ def package_layout(platform):
     executable = {"linux": "wrenna", "macos": MAC_EXECUTABLE, "windows": "wrenna.exe"}[system]
     files = GUIDES | {executable, "README.md", "BUILD.txt"} | {f"licenses/{name}" for name in LICENSES}
     if system == "macos":
-        files |= MAC_RESOURCES
+        files |= MAC_RESOURCES | set(MAC_NOTICES)
     return executable, files
 
 
@@ -219,9 +227,14 @@ def stage(root, binary, target, version, revision):
     details = build_details(version, revision, target, root / executable)
     (root / "BUILD.txt").write_text(details, encoding="utf-8", newline="\n")
     launch = {"linux": "./wrenna", "windows": r".\wrenna.exe", "macos": "./" + MAC_EXECUTABLE}[system]
+    open_app = {
+        "macos": "Drag **Wrenna.app** to Applications, then open it from there.",
+        "windows": "Open **wrenna.exe** from the extracted folder.",
+        "linux": "Open **wrenna** from the extracted folder.",
+    }[system]
     readme = f"""# Wrenna {version} · {platform}
 
-From the extracted folder, run `{launch}` to open Wrenna. Press **F1** for shortcuts.
+{open_app} Press **F1** for shortcuts.
 Run `{launch} --sierra` to try a private copy of the example. Wrenna keeps your edits.
 
 See [installation and upgrades](docs/INSTALL.md) for platform requirements and backup locations.
@@ -238,14 +251,16 @@ SHA256SUMS covers the files in this folder.
 
 
 def windows_icon(binary):
-    """Accept Cargo's flat and package/hash build script layouts."""
+    """Use artwork from one complete build, ignoring obsolete icon-only outputs."""
     build = binary.parent / "build"
     candidates = [
         icon for pattern in ("forge-desktop/*/out/wrenna.ico", "forge-desktop-*/out/wrenna.ico")
-        for icon in build.glob(pattern) if icon.is_file()
+        for icon in build.glob(pattern)
+        if icon.is_file() and icon.with_name("wrenna-setup.bmp").is_file()
     ]
-    if not candidates or len({sha256(icon) for icon in candidates}) != 1:
-        raise ValueError("Select a generated application icon with --icon")
+    artwork = {(sha256(icon), sha256(icon.with_name("wrenna-setup.bmp"))) for icon in candidates}
+    if len(artwork) != 1:
+        raise ValueError("Select the .ico beside the latest wrenna-setup.bmp with --icon")
     return candidates[0]
 
 
@@ -304,7 +319,14 @@ def package(args):
             icon = None
             if platform.startswith("windows-"):
                 icon = getattr(args, "icon", None) or windows_icon(binary)
-            extra = make_installer(root, platform, version, files, icon)
+            applications = Path(clean) / "Test Applications" if args.smoke and "apple" in target else None
+            extra = make_installer(root, platform, version, files, icon, applications=applications)
+            if applications is not None:
+                # Run after the image has been detached. The app must work
+                # independently of the DMG, the ZIP and adjacent documents.
+                subprocess.run([sys.executable, ROOT / "scripts/smoke.py", applications / executable],
+                               check=True)
+                print("Verified installed Wrenna.app after ejecting the disk image", flush=True)
             if getattr(args, "install_test", False):
                 test_windows_install(extra[0], root, files)
             print(f"Verified {extra[0].name} against all staged files", flush=True)
@@ -328,5 +350,5 @@ if __name__ == "__main__":
     parser.add_argument("--installer", action="store_true", help="Also build and verify a Windows setup or macOS DMG")
     parser.add_argument("--install-test", action="store_true", help="Test install, launch and removal in Windows CI")
     parser.add_argument("--windows-gnu", action="store_true", help="Verify an explicit x86_64-pc-windows-gnu cross-build")
-    parser.add_argument("--icon", type=Path, help="Generated Windows application icon for setup")
+    parser.add_argument("--icon", type=Path, help="Windows build's .ico beside wrenna-setup.bmp")
     package(parser.parse_args())

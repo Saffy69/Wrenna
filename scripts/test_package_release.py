@@ -11,7 +11,7 @@ import tomllib
 import unittest
 
 from installers import suffix as installer_suffix
-from package import GUIDES, ROOT, TARGETS, package_layout
+from package import GUIDES, MAC_NOTICES, ROOT, TARGETS, package_layout
 from package_archive import checksums, make_archive, sha256, write_archive
 from package_licenses import ASSET_LICENSES
 from release_assets import collect
@@ -39,7 +39,7 @@ class PromotionTests(unittest.TestCase):
             root = home / f"wrenna-{self.version}-{platform}"
             root.mkdir()
             executable, files = package_layout(platform)
-            for name in files - {"BUILD.txt"}:
+            for name in files - {"BUILD.txt"} - set(MAC_NOTICES):
                 (root / name).parent.mkdir(exist_ok=True, parents=True)
                 if name == executable:
                     (root / name).write_bytes(native_header(platform))
@@ -49,6 +49,10 @@ class PromotionTests(unittest.TestCase):
                     shutil.copyfile(ROOT / ASSET_LICENSES[Path(name).name], root / name)
                 else:
                     (root / name).write_text(f"fixture {name}\n", encoding="utf-8")
+            if platform.startswith("macos-"):
+                for bundled, original in MAC_NOTICES.items():
+                    (root / bundled).parent.mkdir(exist_ok=True, parents=True)
+                    shutil.copyfile(root / original, root / bundled)
             (root / "BUILD.txt").write_text(
                 f"Wrenna {self.version}\nTarget {triple}\nCommit {self.sha}\n"
                 f"rustc {toolchain} (fixture)\ncargo {toolchain} (fixture)\nCargo.lock SHA-256  {lock}\n",
@@ -172,6 +176,7 @@ class PromotionTests(unittest.TestCase):
             ("macos-arm64", "Wrenna.app/Contents/MacOS/wrenna", native_header("macos-x86_64"), "native macos-arm64"),
             ("linux-arm64", "licenses/Extension-art.txt", b"old notice", "Extension-art.txt"),
             ("macos-x86_64", "docs/INSTALL.md", b"old instructions", "INSTALL.md"),
+            ("macos-arm64", "Wrenna.app/Contents/Resources/Licenses/Notices.txt", b"old", "Notices.txt"),
         ]
         for platform, name, data, message in cases:
             with self.subTest(platform=platform, name=name):

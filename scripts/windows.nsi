@@ -2,6 +2,7 @@
 ; installed, and uninstall removes each of them by name.
 Unicode true
 RequestExecutionLevel user
+AllowSkipFiles off
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 ManifestDPIAware true
@@ -21,9 +22,15 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Wrenna contributors"
 !define MUI_ICON "wrenna.ico"
 !define MUI_UNICON "wrenna.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "wrenna-setup.bmp"
+!define MUI_TEXTCOLOR "202637"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "Install Wrenna ${VERSION} for this account. Close any running copy before continuing. Your projects and profile will be preserved."
+!define MUI_WELCOMEPAGE_TITLE "Install Wrenna ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "Setup adds Wrenna to your Start menu for this account.$\r$\n$\r$\nIf Wrenna is open, save your work and close it before continuing. Your projects and settings will stay in place."
+!define MUI_FINISHPAGE_TITLE "Wrenna is ready"
+!define MUI_FINISHPAGE_TEXT "Open a project to start editing. You can find Wrenna in your Start menu whenever you want to return."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\wrenna.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Open Wrenna"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -45,8 +52,26 @@ Function .onInit
   SetRegView 64
 FunctionEnd
 
+; Check before replacing files or removing the Start menu and registry entry.
+; Opening in append mode tests write access without truncating the executable.
+!macro RequireClosed
+  check_app:
+  IfFileExists "$INSTDIR\wrenna.exe" 0 app_ready
+  ClearErrors
+  FileOpen $0 "$INSTDIR\wrenna.exe" a
+  IfErrors app_busy
+  FileClose $0
+  Goto app_ready
+  app_busy:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup cannot change wrenna.exe. Close Wrenna and check that you can write to the installation folder, then select Retry." /SD IDCANCEL IDRETRY check_app
+  SetErrorLevel 2
+  Abort
+  app_ready:
+!macroend
+
 Section "Wrenna"
   SetShellVarContext current
+  !insertmacro RequireClosed
   SetOutPath "$INSTDIR"
   SetOverwrite on
   !include "payload.nsh"
@@ -67,6 +92,7 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext current
+  !insertmacro RequireClosed
   ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
   ${If} $0 == $INSTDIR
     Delete "$SMPROGRAMS\Wrenna.lnk"

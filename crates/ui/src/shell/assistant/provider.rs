@@ -243,8 +243,8 @@ impl ForgeShell {
     }
 
     pub(super) fn start_chat(&mut self, share: sharing::Share, cx: &mut Context<Self>) {
-        if self.ui.chats.active().agent && !share.request.suggest_edit {
-            self.start_agent(share, cx);
+        if let Some(tools) = share.tools.clone() {
+            self.start_agent(share, tools, cx);
             return;
         }
         let Some(provider) = self.ui.models.provider().cloned() else {

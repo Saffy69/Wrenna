@@ -12,13 +12,40 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, Mock, patch
 import zipfile
 
 import package
-from installers import silent_command
+from installers import _wait_for_uninstaller, silent_command
 from package_archive import checksums, extract_verified, make_archive, sha256, write_archive
 from package_licenses import crate_notices
+
+
+class WindowsInstallerTests(unittest.TestCase):
+    @patch("installers.time.sleep")
+    def test_uninstaller_can_be_repaired_then_removed_after_transient_locks(self, sleep):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Uninstall.exe"
+            path.write_bytes(b"original")
+            locked = Mock(wraps=path)
+            locked.open.side_effect = [PermissionError(), DEFAULT]
+            _wait_for_uninstaller(locked)
+            locked.open.assert_called_with("r+b")
+            self.assertEqual(path.read_bytes(), b"original")
+            locked.unlink.side_effect = [PermissionError(), PermissionError(), DEFAULT]
+            _wait_for_uninstaller(locked, remove=True)
+            self.assertFalse(path.exists())
+            self.assertEqual(sleep.call_count, 3)
+            _wait_for_uninstaller(path, remove=True)  # Already deleted by setup.
+
+    @patch("installers.time.sleep")
+    def test_uninstaller_persistent_lock_fails_after_bounded_wait(self, sleep):
+        locked = Mock()
+        locked.unlink.side_effect = PermissionError("locked")
+        with self.assertRaisesRegex(PermissionError, "locked"):
+            _wait_for_uninstaller(locked, remove=True)
+        self.assertGreater(sleep.call_count, 0)
+        self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 10)
 
 
 class WindowsIconTests(unittest.TestCase):
@@ -42,10 +69,18 @@ class WindowsIconTests(unittest.TestCase):
                 icon = binary.parent / "build" / folder / "out/wrenna.ico"
                 icon.parent.mkdir(parents=True)
                 icon.write_bytes(b"artwork")
+                panel = icon.with_name("wrenna-setup.bmp")
+                panel.write_bytes(b"sierra")
                 self.assertEqual(package.windows_icon(binary).read_bytes(), b"artwork")
+            panel.write_bytes(b"old sierra")
+            with self.assertRaisesRegex(ValueError, "--icon"):
+                package.windows_icon(binary)
+            panel.write_bytes(b"sierra")
             icon.write_bytes(b"different artwork")
             with self.assertRaisesRegex(ValueError, "--icon"):
                 package.windows_icon(binary)
+            panel.unlink()
+            self.assertEqual(package.windows_icon(binary).read_bytes(), b"artwork")
 
 
 def native_header(platform):
@@ -148,9 +183,17 @@ class PackageTests(unittest.TestCase):
     def test_mac_layout_without_calling_native_tools(self):
         binary = self.base / "wrenna"
         binary.write_bytes(b"desktop")
+        (self.root / "LICENSE").write_bytes(b"Wrenna license")
+        (self.root / "licenses").mkdir()
+        for name in package.LICENSES:
+            (self.root / "licenses" / name).write_text(name, encoding="utf-8")
         with patch.object(package, "run_text") as command:
             package.mac_bundle(self.root, binary, "1.2.3")
         contents = self.root / "Wrenna.app/Contents"
+        licenses = contents / "Resources/Licenses"
+        self.assertEqual((licenses / "LICENSE").read_bytes(), b"Wrenna license")
+        for name in package.LICENSES:
+            self.assertEqual((licenses / name).read_text(encoding="utf-8"), name)
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "io.github.saffy69.wrenna")
         self.assertEqual(info["CFBundleName"], "Wrenna")
@@ -248,6 +291,7 @@ class PackageTests(unittest.TestCase):
                 params[-1].write_bytes(b"icon")
             if program == "codesign" and "--sign" in params:
                 contents = params[-1] / "Contents"
+                self.assertEqual((contents / "Resources/Licenses/Notices.txt").read_bytes(), b"license")
                 (contents / "_CodeSignature").mkdir()
                 (contents / "_CodeSignature/CodeResources").write_bytes(b"resources")
                 (contents / "MacOS/wrenna").write_bytes(expected)

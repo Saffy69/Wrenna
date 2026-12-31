@@ -89,6 +89,9 @@ fn main() -> Result<()> {
         );
     }
     let mut initial_core = AppCore::initialize(paths)?;
+    if smoke_mode || sierra {
+        initial_core.disable_agent_activity();
+    }
     if sierra {
         let path = forge_ui::sample::install(&initial_core.paths().data_dir)?;
         initial_core.open_workspace(path)?;
@@ -222,6 +225,16 @@ fn main() -> Result<()> {
                 let snap = metrics_ref.lock().snapshot();
                 if snap.startup_ms.is_none() {
                     tracing::error!("Wrenna closed before rendering a frame");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                #[cfg(debug_assertions)]
+                if !sierra
+                    && env::var_os("FORGE_SMOKE_DIR").is_some()
+                    && env::var("FORGE_SMOKE_AGENT").as_deref() == Ok("1")
+                    && let Err(error) = smoke::agent::run(window.into(), &core, cx).await
+                {
+                    tracing::error!(%error, "Wrenna agent smoke failed");
                     cx.update(|cx| cx.quit());
                     return;
                 }

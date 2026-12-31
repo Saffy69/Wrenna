@@ -1,4 +1,5 @@
 use super::*;
+mod activity;
 mod agent;
 mod conversation;
 mod models;
@@ -9,6 +10,7 @@ mod provider;
 mod response;
 mod sharing;
 mod sheets;
+mod surfaces;
 use options::role_name;
 pub(super) use provider::Models;
 use provider::Source;
@@ -136,7 +138,8 @@ impl ForgeShell {
         }
         self.prepare_chat_search(active, window, cx);
         if !self.ui.composer_visible(active) {
-            let options = self.ui.assistant_visible(active) && self.ui.assistant != 0;
+            let options = active == View::ModelCockpit
+                || (self.ui.assistant_visible(active) && self.ui.assistant != 0);
             if options
                 && self.ui.sheet.is_none()
                 && self.ui.focus_request == Some(FocusTarget::AssistantOptions)
@@ -187,7 +190,9 @@ impl ForgeShell {
                         s.ui.chats.reset_suggestions();
                     }
                     InputEvent::PressEnter { shift: false, .. }
-                        if s.ui.sheet.is_none() && !s.ui.chats.menu =>
+                        if s.ui.sheet.is_none()
+                            && !s.ui.chats.menu
+                            && !input.read(cx).is_composing() =>
                     {
                         s.ui.prompt.text = input.read(cx).text().to_string();
                         s.submit_prompt(cx);

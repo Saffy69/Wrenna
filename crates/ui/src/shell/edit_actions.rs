@@ -1,6 +1,8 @@
+mod lines;
+
 use super::*;
 use forge_extensions::{Registry, Snippet};
-use gpui_component::input::{EditorState, Rope, RopeExt};
+use gpui_component::input::{EditorState, FoldRange, Rope, RopeExt};
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, TextEdit};
 use std::{collections::BTreeSet, ops::Range};
 
@@ -86,6 +88,7 @@ pub(super) fn complete(
     v: &mut EditorState,
     lang: &str,
     registry: Option<&Registry>,
+    project: Option<(&navigation::ProjectSymbols, &std::path::Path)>,
     snippets: &mut snippets::Session,
     automatic: bool,
     cx: &mut Context<EditorState>,
@@ -94,6 +97,11 @@ pub(super) fn complete(
     let text = v.text();
     let prefix = snippets::prefix(text, cursor, lang);
     let len = prefix.len();
+    let mut items = snippets.items(lang, text, cursor, &prefix);
+    if lang == "HTML" && snippets::closing_context(text, cursor - len) {
+        v.present_completion_items(cursor - len, prefix, items, cx);
+        return;
+    }
     let radius = if automatic { 4096 } else { 32768 };
     // Search a bounded neighborhood even when editing a multi-megabyte file.
     let nearby: String = text
@@ -116,7 +124,6 @@ pub(super) fn complete(
                 && !w.starts_with(char::is_numeric)
         })
         .collect();
-    let mut items = snippets.items(lang, text, cursor, &prefix);
     items.extend(snippet_items(
         text,
         cursor,
@@ -125,15 +132,29 @@ pub(super) fn complete(
             .into_iter()
             .flat_map(|registry| registry.snippets(lang)),
     ));
-    items.extend(words.into_iter().take(100).map(|w| CompletionItem {
-        label: w.into(),
-        kind: Some(if terms.split_whitespace().any(|k| k == w) {
-            CompletionItemKind::KEYWORD
-        } else {
-            CompletionItemKind::TEXT
-        }),
-        ..Default::default()
-    }));
+    if !prefix.is_empty()
+        && let Some((index, current)) = project
+    {
+        items.extend(index.complete(lang, &prefix, current));
+    }
+    // A keyword or nearby word adds nothing when a richer suggestion
+    // already has its spelling. Preserve distinct snippet and symbol edits.
+    let labels: BTreeSet<_> = items.iter().map(|item| item.label.clone()).collect();
+    items.extend(
+        words
+            .into_iter()
+            .filter(|w| !labels.contains(*w))
+            .take(100)
+            .map(|w| CompletionItem {
+                label: w.into(),
+                kind: Some(if terms.split_whitespace().any(|k| k == w) {
+                    CompletionItemKind::KEYWORD
+                } else {
+                    CompletionItemKind::TEXT
+                }),
+                ..Default::default()
+            }),
+    );
     v.present_completion_items(cursor - len, prefix, items, cx);
 }
 /// GPUI indexes lines by LF. Keep both bytes of a CRLF outside the edit
@@ -197,6 +218,68 @@ fn comment(text: &str, lang: &str) -> String {
     format!("{indent}{edit}{trailing}")
 }
 
+fn identifier(c: char, lang: &str) -> bool {
+    c.is_alphanumeric()
+        || c == '_'
+        || (c == '-' && matches!(lang, "CSS" | "HTML"))
+        || (c == '$' && matches!(lang, "JavaScript" | "TypeScript" | "TSX" | "Java"))
+}
+
+fn word(text: &str, caret: usize, lang: &str) -> Range<usize> {
+    let left = text[..caret]
+        .trim_end_matches(|c: char| identifier(c, lang))
+        .len();
+    let right = text.len()
+        - text[caret..]
+            .trim_start_matches(|c: char| identifier(c, lang))
+            .len();
+    left..right
+}
+
+fn occurrences(
+    text: &str,
+    selection: Range<usize>,
+    reversed: bool,
+    lang: &str,
+) -> Vec<(Range<usize>, bool)> {
+    // With a caret, match complete identifiers. A hand-picked selection can
+    // intentionally be a substring (for example a common variable prefix).
+    let whole = selection.is_empty();
+    let active = if whole {
+        word(text, selection.start, lang)
+    } else {
+        selection
+    };
+    let needle = &text[active.clone()];
+    if needle.is_empty() {
+        return vec![];
+    }
+    let mut matches = vec![(active.clone(), reversed)];
+    for region in [0..active.start, active.end..text.len()] {
+        for (offset, _) in text[region.clone()].match_indices(needle) {
+            let start = region.start + offset;
+            let end = start + needle.len();
+            if whole
+                && (text[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| identifier(c, lang))
+                    || text[end..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| identifier(c, lang)))
+            {
+                continue;
+            }
+            matches.push((start..end, false));
+            if matches.len() == 2000 {
+                return matches;
+            }
+        }
+    }
+    matches
+}
+
 // GPUI keeps the original selection active when another is added. Walk
 // past every existing selection, wrapping to the start of the buffer once.
 fn next_match(text: &str, selections: &[(Range<usize>, bool)]) -> Option<Range<usize>> {
@@ -219,8 +302,22 @@ fn next_match(text: &str, selections: &[(Range<usize>, bool)]) -> Option<Range<u
     None
 }
 
+// Candidates are ordered by their first line. Prefer the innermost
+// enclosing block, including its header and closing delimiter.
+fn enclosing_fold(candidates: &[FoldRange], row: usize) -> Option<usize> {
+    let end = candidates.partition_point(|fold| fold.start_line <= row);
+    candidates[..end]
+        .iter()
+        .rev()
+        .find(|fold| row <= fold.end_line)
+        .map(|fold| fold.start_line)
+}
+
 impl ForgeShell {
     pub(super) fn edit_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if key == "space" {
+            self.workspace.symbols.invalidate();
+        }
         let index = self.workspace.current_index();
         let Some(tab) = self.workspace.tabs.get_mut(index) else {
             return;
@@ -232,82 +329,69 @@ impl ForgeShell {
                 v,
                 lang,
                 self.ui.extensions.registry(),
+                (!tab.scratch).then_some((&self.workspace.symbols, tab.path.as_path())),
                 &mut tab.snippets,
                 false,
                 cx,
             ),
             "all_matches" => {
-                let range = v.selected_range();
-                if !range.is_empty() {
-                    let text = v.value();
-                    let query = &text[range];
-                    let matches = text
-                        .match_indices(query)
-                        .take(2000)
-                        .map(|(i, _)| (i..i + query.len(), false))
-                        .collect();
-                    v.set_selections(matches, cx);
-                }
+                let matches = occurrences(
+                    &v.value(),
+                    v.selected_range(),
+                    v.is_selection_reversed(),
+                    lang,
+                );
+                v.set_selections(matches, cx);
             }
             "fold" => v.fold_all(cx),
             "unfold" => v.unfold_all(cx),
+            "fold_region" | "unfold_region" => {
+                let row = v.text().offset_to_point(v.cursor()).row;
+                if let Some(first) = enclosing_fold(v.fold_candidates(), row) {
+                    if key == "fold_region" && first != row {
+                        let start = v.text().line_start_offset(first);
+                        v.set_selected_range(start..start, cx);
+                    }
+                    v.set_folded(first, key == "fold_region", cx);
+                }
+            }
             "d" => {
                 let range = v.selected_range();
                 let text = v.value();
                 if range.is_empty() {
-                    let left = text[..range.start]
-                        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-                        .map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
-                    let right = range.end
-                        + text[range.end..]
-                            .find(|c: char| !c.is_alphanumeric() && c != '_')
-                            .unwrap_or(text.len() - range.end);
-                    v.set_selected_range(left..right, cx);
+                    v.set_selected_range(word(&text, range.start, lang), cx);
                 } else if let Some(next) = next_match(&text, &v.selections()) {
                     v.add_selection(next, cx);
                 }
             }
-            _ => {
-                let text = v.text();
-                let range = v.selected_range();
-                let (Range { start, end }, separator) = line_bounds(text, &range);
-                if key == "delete_line" {
-                    let delete = if end < text.len() {
-                        start..end + separator.len()
-                    } else {
-                        start.saturating_sub(separator.len())..end
-                    };
-                    v.set_selected_range(delete, cx);
-                    v.replace("", window, cx);
-                    return;
-                }
-                let chunk = text.slice(start..end).to_string();
-                let replacement = if matches!(key, "duplicate" | "duplicate_up") {
-                    format!("{chunk}{separator}{chunk}")
-                } else {
-                    comment(&chunk, lang)
-                };
-                v.set_selected_range(start..end, cx);
-                v.replace(replacement.clone(), window, cx);
-                if matches!(key, "duplicate" | "duplicate_up") {
-                    let delta = if key == "duplicate" {
-                        chunk.len() + separator.len()
-                    } else {
-                        0
-                    };
-                    // A whole-line selection can include the trailing newline.
-                    let last = (range.end + delta).min(v.text().len());
-                    v.set_selected_range(range.start + delta..last, cx);
-                } else if !range.is_empty() {
-                    v.set_selected_range(start..start + replacement.len(), cx)
-                }
-            }
+            _ => lines::apply(v, key, lang, window, cx),
         });
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folding_prefers_the_innermost_block_and_skips_completed_siblings() {
+        let candidates = [
+            FoldRange::new(1, 15),
+            FoldRange::new(2, 6),
+            FoldRange::new(8, 13),
+        ];
+        for (row, expected) in [
+            (0, None),
+            (1, Some(1)),
+            (2, Some(2)),
+            (6, Some(2)),
+            (7, Some(1)),
+            (11, Some(8)),
+            (15, Some(1)),
+            (16, None),
+        ] {
+            assert_eq!(enclosing_fold(&candidates, row), expected);
+        }
+    }
+
     #[test]
     fn line_commands_never_split_a_crlf_or_edit_the_following_line() {
         let source = "α\r\n\r\nβ\nγ\r\nδ";
@@ -329,6 +413,22 @@ mod tests {
         let edit = line_edit("α\r\n\r\nβ\nγ", "//");
         assert_eq!(edit, "// α\r\n// \r\n// β\n// γ");
         assert_eq!(line_edit(&edit, "//"), "α\r\n\r\nβ\nγ");
+    }
+
+    #[test]
+    fn select_occurrences_uses_identifiers_at_the_caret_and_keeps_the_active_cursor() {
+        let source = "α αβ α_1 α";
+        let last = source.rfind('α').unwrap();
+        assert_eq!(
+            occurrences(source, last..last, false, "Rust"),
+            [(last..source.len(), false), (0..2, false)]
+        );
+        let matches = occurrences(source, 0..2, true, "Rust");
+        assert_eq!(matches.len(), 4);
+        assert_eq!(matches[0], (0..2, true));
+        assert_eq!(word("margin-left: auto", 7, "CSS"), 0..11);
+        assert_eq!(word("let $count = 2", 5, "JavaScript"), 4..10);
+        assert!(occurrences("foo  bar", 4..4, false, "Rust").is_empty());
     }
 
     #[test]

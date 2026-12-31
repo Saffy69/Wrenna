@@ -2,7 +2,7 @@ use super::*;
 use forge_storage::PreviewSelection;
 use gpui::{AppContext, Entity};
 use gpui_component::input::{
-    Editor, EditorState, GutterStyle, InputEvent, Position, Rope, TabSize,
+    Editor, EditorState, GutterStyle, InputEditsEvent, Position, Rope, TabSize,
 };
 use std::{
     collections::HashSet,
@@ -184,7 +184,7 @@ impl Tab {
                 .soft_wrap(wrap)
                 .default_value(self.endings.load(&self.body))
         });
-        self.snippets.reset(state.read(cx).text().len());
+        self.snippets = Default::default();
         let mut last = Position::default();
         cx.observe(&state, move |_, editor, cx| {
             let pos = editor.read(cx).cursor_position();
@@ -194,24 +194,25 @@ impl Tab {
             }
         })
         .detach();
-        cx.subscribe(&state, |s, state, e: &InputEvent, cx| {
-            if let InputEvent::Change = e
-                && let Some(tab) = s
-                    .workspace
-                    .tabs
-                    .iter_mut()
-                    .find(|t| t.state.as_ref() == Some(&state))
+        cx.subscribe(&state, |s, state, e: &InputEditsEvent, cx| {
+            if let Some(tab) = s
+                .workspace
+                .tabs
+                .iter_mut()
+                .find(|t| t.state.as_ref() == Some(&state))
             {
                 // Rope snapshots share storage. Different lengths compare in O(1).
                 s.ui.outline.dirty = true;
+                s.workspace.symbols.invalidate();
                 tab.gutter.changed = true;
                 let lang = tab.language();
                 state.update(cx, |v, cx| {
-                    if tab.snippets.changed(v, lang, cx) {
+                    if tab.snippets.changed(v, lang, e, cx) {
                         edit_actions::complete(
                             v,
                             lang,
                             s.ui.extensions.registry(),
+                            (!tab.scratch).then_some((&s.workspace.symbols, tab.path.as_path())),
                             &mut tab.snippets,
                             true,
                             cx,
@@ -291,30 +292,33 @@ impl Tab {
         if let Some(image) = self.image() {
             return image.format();
         }
-        match self
-            .path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("rs") => "Rust",
-            Some("toml") => "TOML",
-            Some("md" | "markdown") => "Markdown",
-            Some("js" | "jsx" | "mjs" | "cjs") => "JavaScript",
-            Some("ts" | "mts" | "cts") => "TypeScript",
-            Some("tsx") => "TSX",
-            Some("java") => "Java",
-            Some("html" | "htm" | "xhtml") => "HTML",
-            Some("css") => "CSS",
-            Some("json" | "jsonl" | "geojson") => "JSON",
-            Some("go") => "Go",
-            Some("sh" | "bash") => "Bash",
-            Some("c" | "h") => "C",
-            Some("cpp" | "hpp" | "cc" | "cxx" | "hh" | "hxx") => "CPP",
-            Some("py" | "pyi" | "pyw") => "Python",
-            _ => "Plain Text",
-        }
+        language_for_path(&self.path)
+    }
+}
+
+pub(super) fn language_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("rs") => "Rust",
+        Some("toml") => "TOML",
+        Some("md" | "markdown") => "Markdown",
+        Some("js" | "jsx" | "mjs" | "cjs") => "JavaScript",
+        Some("ts" | "mts" | "cts") => "TypeScript",
+        Some("tsx") => "TSX",
+        Some("java") => "Java",
+        Some("html" | "htm" | "xhtml") => "HTML",
+        Some("css") => "CSS",
+        Some("json" | "jsonl" | "geojson") => "JSON",
+        Some("go") => "Go",
+        Some("sh" | "bash") => "Bash",
+        Some("c" | "h") => "C",
+        Some("cpp" | "hpp" | "cc" | "cxx" | "hh" | "hxx") => "CPP",
+        Some("py" | "pyi" | "pyw") => "Python",
+        _ => "Plain Text",
     }
 }
 pub(super) struct Workspace {
@@ -323,6 +327,7 @@ pub(super) struct Workspace {
     pub expanded: HashSet<PathBuf>,
     pub guide: Option<String>,
     pub tabs: Vec<Tab>,
+    pub symbols: navigation::ProjectSymbols,
     primary: usize,
     secondary: Option<usize>,
     focused: Pane,
@@ -390,6 +395,7 @@ impl Workspace {
             guide: None,
             expanded: HashSet::from([PathBuf::new()]),
             tabs: vec![],
+            symbols: Default::default(),
             primary: 0,
             secondary: None,
             focused: Pane::Left,
@@ -455,6 +461,19 @@ impl Workspace {
                     "apps/desktop/src/main.rs",
                     "src/lib.rs",
                     "lib.rs",
+                    "index.html",
+                    "src/main.tsx",
+                    "src/main.jsx",
+                    "src/index.ts",
+                    "src/index.js",
+                    "index.ts",
+                    "index.js",
+                    "main.py",
+                    "app.py",
+                    "main.go",
+                    "main.c",
+                    "main.cpp",
+                    "Main.java",
                     "Cargo.toml",
                     "README.md",
                 ]
@@ -633,6 +652,7 @@ impl Workspace {
         }
     }
     pub fn refresh_after_git(&mut self) {
+        self.symbols.clear();
         let Some(root) = self.root.as_ref() else {
             return;
         };
@@ -800,6 +820,9 @@ impl Workspace {
             let closing_active = self.current_index() == i;
             let closing_left = self.primary == i;
             let closing_right = self.secondary == Some(i);
+            if self.tabs[i].dirty && !self.tabs[i].scratch {
+                self.symbols.clear();
+            }
             self.tabs.remove(i);
             for stack in [&mut self.back, &mut self.forward] {
                 stack.retain(|n| *n != i);
@@ -880,13 +903,20 @@ pub(super) fn checked_file(root: &Path, path: &Path) -> std::io::Result<PathBuf>
 }
 
 pub(super) fn read_bytes(root: &Path, path: &Path) -> std::io::Result<Vec<u8>> {
+    read_bytes_limited(root, path, files::MAX_BYTES)
+}
+
+pub(super) fn read_bytes_limited(root: &Path, path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     let file = checked_file(root, path)?;
     let mut bytes = vec![];
     fs::File::open(file)?
-        .take(files::MAX_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > files::MAX_BYTES {
-        return Err(std::io::Error::other("File exceeds the 8 MiB limit"));
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "File exceeds the {} KiB limit",
+            limit / 1024
+        )));
     }
     Ok(bytes)
 }
@@ -910,7 +940,12 @@ impl ForgeShell {
         let showing =
             active == View::Editor && self.ui.browser.is_none() && !self.ui.preview_expanded;
         if self.ui.sheet.is_some() {
-            if self.ui.field.is_none() && self.ui.sheet != Some(Sheet::LiveSessions) {
+            if self.ui.field.is_none()
+                && !matches!(
+                    self.ui.sheet,
+                    Some(Sheet::LiveSessions | Sheet::Connection | Sheet::Hub | Sheet::Map)
+                )
+            {
                 self.focus_handle.focus(window, cx);
             }
             self.ui.last_editor = None;
@@ -939,6 +974,7 @@ impl ForgeShell {
             }
             return;
         }
+        self.prepare_project_symbols(cx);
         let ws = &mut self.workspace;
         for (index, tab) in ws.tabs.iter_mut().enumerate() {
             if index != ws.primary
@@ -1002,7 +1038,11 @@ impl ForgeShell {
             }
             if let Some((line, col)) = self.ui.jump.take() {
                 state.update(cx, |v, cx| {
-                    v.set_cursor_position(Position::new(line, col), window, cx)
+                    // Jumping to a symbol inside a fold otherwise stops at
+                    // its boundary. Leave unrelated regions collapsed.
+                    let destination = Position::new(line, col);
+                    v.unfold_at(destination, cx);
+                    v.set_cursor_position(destination, window, cx)
                 })
             }
         } else {
@@ -1277,7 +1317,7 @@ impl ForgeShell {
                     .items_center()
                     .justify_center()
                     .gap(u.p(14.))
-                    .child(u.icon("wrenna", 52.))
+                    .child(u.brand(60.))
                     .child(u.title(ws.name()))
                     .child(u.sub("Select a file in Projects"))
                     .child(

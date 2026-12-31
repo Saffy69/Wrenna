@@ -10,4 +10,7 @@ pub use config::{
 };
 pub use keychain::{KeychainStore, OsKeychainStore, SecretValue};
 pub use paths::ForgePaths;
-pub use sqlite::{MissionDraft, PreviewSelection, StateStore};
+pub use sqlite::{
+    ActivityDecision, ActivityEvent, ActivityRole, ActivityStatus, ActivityTool, AgentActivity,
+    MissionDraft, PreviewSelection, StateStore,
+};

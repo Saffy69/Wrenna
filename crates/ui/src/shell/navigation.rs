@@ -4,13 +4,294 @@ use gpui_component::{
     highlighter::{Diagnostic, DiagnosticSeverity, LanguageRegistry},
     input::{Position, Rope, RopeExt},
 };
+use lsp_types::{CompletionItem, CompletionItemKind};
 use std::{
+    collections::{BTreeMap, HashSet},
+    ops::ControlFlow,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
 const FILE_LIMIT: usize = 30_000;
 const SYMBOL_LIMIT: usize = 2_000;
+const INDEX_VISITS: usize = 12_000;
+const INDEX_FILES: usize = 384;
+const INDEX_OPEN_BUFFERS: usize = 64;
+const INDEX_FILE_BYTES: u64 = 192 * 1024;
+const INDEX_BYTES: u64 = 12 * 1024 * 1024;
+const INDEX_SYMBOLS: usize = 12_000;
+const INDEX_SYMBOLS_PER_FILE: usize = 160;
+const INDEX_INTERVAL: Duration = Duration::from_secs(12);
+const INDEX_TIME: Duration = Duration::from_secs(2);
+const INDEX_PARSE_TIME: Duration = Duration::from_millis(70);
+const OUTLINE_PARSE_TIME: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub(super) struct ProjectSymbols {
+    cancel: Arc<AtomicBool>,
+    pending: bool,
+    dirty: bool,
+    completed: Option<Instant>,
+    index: SymbolIndex,
+}
+
+impl Drop for ProjectSymbols {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl ProjectSymbols {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn complete(
+        &self,
+        lang: &str,
+        prefix: &str,
+        current: &Path,
+    ) -> impl Iterator<Item = CompletionItem> {
+        let mut labels = HashSet::new();
+        self.index
+            .get(completion_language(lang))
+            .into_iter()
+            .flat_map(move |symbols| {
+                symbols[symbols.partition_point(|s| s.label.as_str() < prefix)..].iter()
+            })
+            .take_while(move |s| s.label.starts_with(prefix))
+            .filter(move |s| {
+                s.label != prefix && s.path != current && labels.insert(s.label.as_str())
+            })
+            .take(40)
+            .map(|s| CompletionItem {
+                label: s.label.clone(),
+                detail: Some(format!(
+                    "{} · {}:{}",
+                    s.category,
+                    s.path.display(),
+                    s.line + 1
+                )),
+                kind: Some(match s.category {
+                    "Function" => CompletionItemKind::FUNCTION,
+                    "Method" => CompletionItemKind::METHOD,
+                    "Class" => CompletionItemKind::CLASS,
+                    "Struct" => CompletionItemKind::STRUCT,
+                    "Enum" => CompletionItemKind::ENUM,
+                    "Module" => CompletionItemKind::MODULE,
+                    "Interface" | "Trait" => CompletionItemKind::INTERFACE,
+                    "Constant" => CompletionItemKind::CONSTANT,
+                    "Property" => CompletionItemKind::PROPERTY,
+                    _ => CompletionItemKind::VARIABLE,
+                }),
+                ..Default::default()
+            })
+    }
+}
+
+type SymbolIndex = BTreeMap<&'static str, Vec<ProjectSymbol>>;
+
+struct ProjectSymbol {
+    label: String,
+    category: &'static str,
+    path: PathBuf,
+    line: u32,
+}
+
+fn completion_language(lang: &str) -> &str {
+    match lang {
+        "TypeScript" | "TSX" => "JavaScript",
+        "C" => "CPP",
+        _ => lang,
+    }
+}
+
+fn is_identifier(label: &str) -> bool {
+    let mut chars = label.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || c == '$' || c.is_alphabetic())
+        && chars.all(|c| c == '_' || c == '$' || c.is_alphanumeric())
+}
+
+#[derive(Default)]
+struct IndexBuilder {
+    index: SymbolIndex,
+    bytes: u64,
+    count: usize,
+    files: usize,
+}
+
+impl IndexBuilder {
+    fn full(&self) -> bool {
+        self.bytes >= INDEX_BYTES || self.count >= INDEX_SYMBOLS || self.files >= INDEX_FILES
+    }
+
+    fn add(
+        &mut self,
+        path: &Path,
+        lang: &'static str,
+        text: &Rope,
+        cancel: &AtomicBool,
+        deadline: Instant,
+    ) {
+        let Ok((items, _)) = read_symbols(
+            lang,
+            text,
+            cancel,
+            (Instant::now() + INDEX_PARSE_TIME).min(deadline),
+            false,
+        ) else {
+            return;
+        };
+        let dest = self.index.entry(completion_language(lang)).or_default();
+        for item in items.into_iter().filter(|s| is_identifier(&s.label)) {
+            let Destination::Code(pos) = item.target else {
+                continue;
+            };
+            dest.push(ProjectSymbol {
+                label: item.label,
+                category: item.category,
+                path: path.to_owned(),
+                line: pos.line,
+            });
+            self.count += 1;
+            if self.count == INDEX_SYMBOLS {
+                break;
+            }
+        }
+    }
+}
+
+fn scan_project(
+    root: &Path,
+    open: BTreeMap<PathBuf, Option<Rope>>,
+    cancel: &AtomicBool,
+) -> SymbolIndex {
+    let mut builder = IndexBuilder::default();
+    let deadline = Instant::now() + INDEX_TIME;
+    // Walking the same ignore rules for buffers and files ensures opening
+    // an ignored local file does not make its declarations visible elsewhere.
+    for entry in files::walk(root).take(INDEX_VISITS).flatten() {
+        if builder.full() || cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            break;
+        }
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let Ok(path) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let lang = editor::language_for_path(path);
+        if !matches!(
+            lang,
+            "Rust"
+                | "JavaScript"
+                | "TypeScript"
+                | "TSX"
+                | "C"
+                | "CPP"
+                | "Python"
+                | "Go"
+                | "Java"
+                | "Bash"
+        ) {
+            continue;
+        }
+        builder.files += 1;
+        let limit = INDEX_FILE_BYTES.min(INDEX_BYTES - builder.bytes);
+        if let Some(text) = open.get(path) {
+            if let Some(text) = text.as_ref().filter(|text| text.len() as u64 <= limit) {
+                builder.bytes += text.len() as u64;
+                builder.add(path, lang, text, cancel, deadline);
+            }
+        } else {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            // Charge by the size reserved for reads, including a byte to
+            // detect a file that grows between metadata and reading it.
+            if meta.len() >= limit {
+                continue;
+            }
+            builder.bytes += meta.len() + 1;
+            let Ok(bytes) = editor::read_bytes_limited(root, path, meta.len()) else {
+                continue;
+            };
+            if bytes.contains(&0) {
+                continue;
+            }
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                builder.add(path, lang, &Rope::from(text), cancel, deadline);
+            }
+        }
+    }
+    for entries in builder.index.values_mut() {
+        entries
+            .sort_unstable_by(|a, b| (&a.label, &a.path, a.line).cmp(&(&b.label, &b.path, b.line)));
+        entries.dedup_by(|a, b| a.label == b.label && a.path == b.path);
+    }
+    builder.index
+}
+
+impl ForgeShell {
+    pub(super) fn prepare_project_symbols(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace.root.clone() else {
+            return;
+        };
+        let project = &mut self.workspace.symbols;
+        if project.pending
+            || project
+                .completed
+                .is_some_and(|last| !project.dirty || last.elapsed() < INDEX_INTERVAL)
+        {
+            return;
+        }
+        project.pending = true;
+        project.dirty = false;
+        let cancel = project.cancel.clone();
+        let mut open_bytes = 0;
+        let open = self
+            .workspace
+            .tabs
+            .iter()
+            .filter(|t| !t.scratch)
+            .filter_map(|t| {
+                let text = t.state.as_ref()?.read(cx).text();
+                let size = text.len() as u64;
+                if size > INDEX_FILE_BYTES || size + open_bytes > INDEX_BYTES {
+                    // Suppress the saved version when an unsaved buffer exceeds the limits.
+                    return Some((t.path.clone(), None));
+                }
+                open_bytes += size;
+                Some((t.path.clone(), Some(text.clone())))
+            })
+            .take(INDEX_OPEN_BUFFERS)
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let stop = cancel.clone();
+            let index = cx
+                .background_executor()
+                .spawn(async move { scan_project(&root, open, &stop) })
+                .await;
+            let _ = this.update(cx, |s, _| {
+                let project = &mut s.workspace.symbols;
+                if !Arc::ptr_eq(&project.cancel, &cancel) || cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                project.pending = false;
+                project.completed = Some(Instant::now());
+                project.index = index;
+            });
+        })
+        .detach();
+    }
+}
 
 /// Accept repository-style and native paths in Windows searches. Keep the
 /// original path for display and opening. On Unix a backslash is a filename byte.
@@ -31,6 +312,7 @@ pub(super) enum Destination {
 pub(super) struct Entry {
     pub label: String,
     pub detail: String,
+    pub category: &'static str,
     pub target: Destination,
     key: String,
     pub problem: bool,
@@ -44,6 +326,7 @@ impl Entry {
             key: path_key(&label).to_lowercase(),
             label,
             detail: "File".into(),
+            category: "File",
             target: Destination::File(path),
             problem: false,
             end_line: 0,
@@ -150,10 +433,26 @@ fn kind(node: &str) -> Option<&'static str> {
     })
 }
 
-fn symbols(
+pub(super) fn symbols(
     lang: &str,
     text: &Rope,
     cancel: &AtomicBool,
+) -> Result<(Vec<Entry>, Vec<Diagnostic>), String> {
+    read_symbols(
+        lang,
+        text,
+        cancel,
+        Instant::now() + OUTLINE_PARSE_TIME,
+        true,
+    )
+}
+
+fn read_symbols(
+    lang: &str,
+    text: &Rope,
+    cancel: &AtomicBool,
+    deadline: Instant,
+    collect_diagnostics: bool,
 ) -> Result<(Vec<Entry>, Vec<Diagnostic>), String> {
     if text.len() > 1024 * 1024 {
         return Err("Symbol navigation is limited to files up to 1 MiB.".into());
@@ -165,12 +464,33 @@ fn symbols(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&grammar).map_err(|e| e.to_string())?;
     let source = text.to_string();
-    let tree = parser.parse(&source, None).ok_or("Could not parse file")?;
+    let mut stop = |_: &tree_sitter::ParseState| {
+        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let tree = parser
+        .parse_with_options(
+            &mut |offset, _| source.as_bytes().get(offset..).unwrap_or_default(),
+            None,
+            Some(tree_sitter::ParseOptions::new().progress_callback(&mut stop)),
+        )
+        .ok_or("Syntax analysis exceeded its time limit.")?;
     let mut cursor = tree.walk();
     let mut items = Vec::new();
     let mut diagnostics = Vec::new();
+    let limit = if collect_diagnostics {
+        SYMBOL_LIMIT
+    } else {
+        INDEX_SYMBOLS_PER_FILE
+    };
     'walk: loop {
-        if cancel.load(Ordering::Relaxed) || items.len() == SYMBOL_LIMIT {
+        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return Err("Syntax analysis exceeded its time limit.".into());
+        }
+        if items.len() == limit {
             break;
         }
         let node = cursor.node();
@@ -182,6 +502,9 @@ fn symbols(
                 .and_then(|n| n.child_by_field_name("declarator"));
         }
         let symbol = match node.kind() {
+            "impl_item" if lang == "Rust" => node
+                .child_by_field_name("type")
+                .map(|n| ("Implementation", n)),
             "element" | "script_element" | "style_element" if lang == "HTML" => node
                 .named_child(0)
                 .and_then(|tag| tag.named_child(0))
@@ -196,9 +519,18 @@ fn symbols(
             }
             _ => kind(node.kind()).zip(name),
         };
-        if issue || symbol.is_some() {
+        if (issue && collect_diagnostics)
+            || (!issue
+                && symbol.is_some_and(|(_, token)| {
+                    collect_diagnostics || source[token.byte_range()].chars().nth(100).is_none()
+                }))
+        {
             let (category, token) = symbol.unwrap_or(("Syntax", node));
-            let pos = text.offset_to_position(token.start_byte());
+            let pos = if collect_diagnostics {
+                text.offset_to_position(token.start_byte())
+            } else {
+                Position::new(token.start_position().row as u32, 0)
+            };
             let label = if issue {
                 let message = if node.is_missing() {
                     format!("Expected {}", node.kind())
@@ -228,13 +560,22 @@ fn symbols(
                 key: label.to_lowercase(),
                 label,
                 detail: format!("{category}   ·   Ln {}", pos.line + 1),
+                category,
                 target: Destination::Code(pos),
                 problem: issue,
                 end_line: node.end_position().row as u32,
                 source_range: node.byte_range(),
             });
         }
-        if cursor.goto_first_child() {
+        // Keep function bodies in the editor outline and map, but exclude
+        // their private declarations from completion in unrelated files.
+        let skip_body = !collect_diagnostics
+            && (matches!(symbol, Some(("Function" | "Method", _)))
+                || matches!(
+                    node.kind(),
+                    "arrow_function" | "function_expression" | "lambda" | "closure_expression"
+                ));
+        if !skip_body && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {
@@ -355,6 +696,10 @@ impl Drop for Outline {
     }
 }
 impl Outline {
+    pub(super) fn matches(&self, state: &gpui::Entity<gpui_component::input::EditorState>) -> bool {
+        self.editor == Some(state.entity_id()) && !self.pending && !self.dirty
+    }
+
     pub fn enclosing(&self, line: u32) -> Option<&Entry> {
         self.entries.iter().rev().find(|e| {
             matches!(e.target, Destination::Code(start) if !e.problem && start.line <= line && line <= e.end_line)
@@ -463,6 +808,61 @@ impl ForgeShell {
 mod tests {
     use super::*;
     #[test]
+    fn project_completion_uses_open_snapshots_and_respects_ignores() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+        for (path, text) in [
+            ("src/other.rs", "pub fn get_saved() {}"),
+            ("src/current.rs", "pub fn get_current() {}"),
+            ("src/ignored.rs", "pub fn get_ignored() {}"),
+            ("src/site.ts", "export function getSite() {}"),
+            (".ignore", "src/ignored.rs\n"),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let snapshot = [
+            (
+                "src/other.rs".into(),
+                Some(Rope::from(
+                    "\npub fn get_preview() { let get_private = 1; }",
+                )),
+            ),
+            (
+                "src/ignored.rs".into(),
+                Some(Rope::from("pub fn get_ignored_unsaved() {}")),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let mut project = ProjectSymbols::default();
+        project
+            .index
+            .extend(scan_project(&root, snapshot, &AtomicBool::default()));
+        let completions = project
+            .complete("Rust", "get", Path::new("src/current.rs"))
+            .collect::<Vec<_>>();
+        assert_eq!(completions.len(), 1);
+        assert_eq!(completions[0].label, "get_preview");
+        assert_eq!(completions[0].kind, Some(CompletionItemKind::FUNCTION));
+        assert!(
+            completions[0]
+                .detail
+                .as_ref()
+                .unwrap()
+                .ends_with("other.rs:2")
+        );
+        assert_eq!(
+            project
+                .complete("TSX", "get", Path::new("app.tsx"))
+                .next()
+                .unwrap()
+                .label,
+            "getSite"
+        );
+    }
+
+    #[test]
     fn trail_map_tsx_has_a_type_and_a_function_in_the_outline() {
         let text = Rope::from(include_str!("../../../../examples/Sierra/src/TrailMap.tsx"));
         let (items, errors) = symbols("TSX", &text, &AtomicBool::new(false)).unwrap();
@@ -563,6 +963,15 @@ mod language_coverage {
             ("JSON", r#"{"name":"test"}"#, r#""name""#),
             ("Python", "count = 0", "count"),
             ("Rust", "fn main() { let n = 2; }", "n"),
+            ("C", "int main(void) { return 0; }", "main"),
+            ("CPP", "class Main { void greet() {} };", "greet"),
+            ("JavaScript", "export function greet() {}", "greet"),
+            (
+                "TypeScript",
+                "interface Preferences { enabled: boolean }",
+                "Preferences",
+            ),
+            ("Go", "package main\nfunc greet() {}\n", "greet"),
         ] {
             let (items, issues) =
                 symbols(lang, &Rope::from(source), &AtomicBool::new(false)).unwrap();

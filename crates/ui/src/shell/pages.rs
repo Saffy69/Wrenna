@@ -700,9 +700,12 @@ impl ForgeShell {
 
     pub(super) fn preferences(&self, u: &Ui, view: View, cx: &mut Context<Self>) -> Div {
         if view == View::ModelCockpit {
-            return u
-                .page("models", "Model Cockpit", self.ui.models.summary())
-                .child(self.model_options(u, self.ui.docks.available, true, cx));
+            return u.panel().h_full().flex_1().child(self.model_options(
+                u,
+                self.ui.docks.available,
+                true,
+                cx,
+            ));
         }
         let page = u.page("settings", "Settings", "Saved on this device");
         let content = self.settings(u, cx);
@@ -775,10 +778,6 @@ impl ForgeShell {
             files = files.child(u.sub("No open tabs").p(u.p(8.)));
         }
         let mut settings = u.card().p(u.p(4.));
-        let allowed = [self.ui.permissions[0], self.ui.permissions[1]]
-            .into_iter()
-            .filter(|v| *v)
-            .count();
         for (index, icon, title, value, tint) in [
             (
                 3,
@@ -791,7 +790,7 @@ impl ForgeShell {
                 2,
                 "config",
                 "Tools",
-                format!("{allowed} of 2 local tools"),
+                self.ui.permission_count_label(),
                 u.accent_secondary,
             ),
         ] {
@@ -802,7 +801,8 @@ impl ForgeShell {
                 .px(u.p(7.))
                 .h(u.p(58.))
                 .gap(u.p(10.))
-                .child(u.tile(icon, 30., tint))
+                .when(index == 3, |d| d.child(u.brand(30.)))
+                .when(index != 3, |d| d.child(u.tile(icon, 30., tint)))
                 .child(
                     col()
                         .flex_1()

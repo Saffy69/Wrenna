@@ -1,21 +1,22 @@
 //! Assistant roles, local permissions and connection controls.
+use super::surfaces as studio;
 use super::*;
 use forge_assistant::{Protocol, Role};
 
 pub(in crate::shell) const AGENTS: [(&str, &str, &str); 3] = [
     (
         "Developer",
-        "Plan an implementation and suggest how to test it.",
+        "Plan a change, edit the code and run checks.",
         "Help me implement ",
     ),
     (
         "Reviewer",
-        "Find defects, regressions and missing tests.",
+        "Find regressions and missing tests in your changes.",
         "Review the attached code for ",
     ),
     (
         "Researcher",
-        "Trace behavior and separate evidence from assumptions.",
+        "Trace a code path and explain how the pieces fit together.",
         "Explain how ",
     ),
 ];
@@ -65,13 +66,13 @@ const TOOL_ITEMS: &[Item] = &[
     Item::Tool(9),
 ];
 const MODEL_ITEMS: &[Item] = &[
+    Item::ChooseModel,
+    Item::Refresh,
     Item::Source(Source::Offline),
     Item::Configure(Protocol::OpenAi),
     Item::Configure(Protocol::Anthropic),
     Item::Source(Source::Ollama),
     Item::Source(Source::Launch),
-    Item::ChooseModel,
-    Item::Refresh,
     Item::Restore,
     Item::Forget,
     Item::Subscription(false),
@@ -79,6 +80,14 @@ const MODEL_ITEMS: &[Item] = &[
     Item::Cockpit,
 ];
 impl Session {
+    /// Count effective permissions, including the read prerequisite for editing.
+    pub(in crate::shell) fn permission_count_label(&self) -> String {
+        let count = (0..agent::TOOLS.len())
+            .filter(|&i| self.tool_enabled(i) && (i != 1 || self.permissions[0]))
+            .count();
+        format!("{count} of {} enabled", agent::TOOLS.len())
+    }
+
     pub(super) fn option_items(&self) -> &'static [Item] {
         if self.last_view == Some(View::ModelCockpit) || self.assistant == 3 {
             return if self.models.provider().is_some() {
@@ -112,13 +121,25 @@ impl Session {
     }
 
     fn choose_option(&mut self, index: usize) {
+        self.chats.confirm_forget = false;
         self.chats.option = Some(index);
         // The heading is the first child of the scroll view.
         self.chats.options_scroll.scroll_to_item(index + 1);
     }
 
+    pub(super) fn reveal_connection(&mut self) {
+        // Connecting inserts model selection and discovery above the sources.
+        // Never keep an index that would now activate a different control.
+        self.chats.option = self.models.provider().is_some().then_some(0);
+        self.chats.confirm_forget = false;
+        self.chats.options_scroll.scroll_to_item(0);
+    }
+
     fn move_option(&mut self, backward: bool) {
         let count = self.option_items().len();
+        if count == 0 {
+            return;
+        }
         let next = match (self.chats.option, backward) {
             (Some(i), true) => (i + count - 1) % count,
             (Some(i), false) => (i + 1) % count,
@@ -149,6 +170,7 @@ impl ForgeShell {
             return;
         };
         self.ui.focus_request = Some(FocusTarget::AssistantOptions);
+        self.ui.chats.confirm_forget = false;
         self.ui.chats.option = Some(index);
         match item {
             Item::Agent(i) => self.open(Some(Sheet::Agent(i))),
@@ -158,11 +180,20 @@ impl ForgeShell {
                 if self.ui.models.source != source || self.ui.models.issue.is_some() {
                     self.ui.activate_provider(source);
                 }
+                self.ui.reveal_connection();
             }
             Item::Configure(protocol) => self.configure_provider(protocol),
             Item::Restore => self.keychain_action(models::Vault::Load, cx),
-            Item::Forget => self.keychain_action(models::Vault::Forget, cx),
-            Item::Subscription(claude) => self.launch_subscription(claude, cx),
+            Item::Forget => {
+                self.ui.chats.confirm_forget = true;
+                self.ui.chats.options_scroll.scroll_to_item(index + 1);
+            }
+            Item::Subscription(claude) => {
+                self.launch_subscription(claude, cx);
+                if self.ui.models.issue.is_some() {
+                    self.ui.reveal_connection();
+                }
+            }
             Item::ChooseModel => self.open(Some(Sheet::ModelId)),
             Item::Refresh => self.refresh_models(cx),
             Item::Cockpit if self.ui.last_view == Some(View::ModelCockpit) => {
@@ -181,6 +212,9 @@ impl ForgeShell {
             return false;
         }
         match key.key.as_str() {
+            "enter" if self.ui.chats.confirm_forget && key.modifiers.shift => {
+                self.keychain_action(models::Vault::Forget, cx);
+            }
             "tab" => self.ui.move_option(key.modifiers.shift),
             "up" => self.ui.move_option(true),
             "down" => self.ui.move_option(false),
@@ -189,6 +223,7 @@ impl ForgeShell {
                 self.ui.chats.options_scroll.scroll_to_item(0);
             }
             "end" | "pagedown" => self.ui.choose_option(self.ui.option_items().len() - 1),
+            "escape" if self.ui.chats.confirm_forget => self.ui.chats.confirm_forget = false,
             "escape" if self.ui.last_view == Some(View::ModelCockpit) => {
                 self.ui.show_chat();
                 self.run_command("env.ai", cx);
@@ -214,60 +249,157 @@ impl ForgeShell {
         cx: &mut Context<Self>,
     ) -> Div {
         let compact = !full || width < 500. * u.type_scale;
-        let tiny = width < 355. * u.type_scale;
+        let tiny = width < 315. * u.type_scale;
         let page = self.ui.assistant;
         if page == 3 {
             return self.model_options(u, width, false, cx);
         }
+        let illustrated = full && width >= 630. * u.type_scale;
         let book = &self.ui.chats;
         let scroll = &book.options_scroll;
         let (title, subtitle) = match page {
             1 => (
                 "Agents",
-                "Start with a role and an editable goal. Follow the plan and approve tools as the agent works.",
+                "Start with a role. You can edit the task before sending it.",
             ),
             2 => (
                 "Tool permissions",
-                "Each action needs your approval. Changing access stops a running agent. Additional permissions reset when you switch projects.",
+                "Choose what agents can request in this project.",
             ),
             _ => unreachable!(),
         };
-        let back = u
-            .hit("back-to-chat", cx, |s, _| s.ui.show_chat())
-            .flex_none()
-            .gap(u.p(4.))
-            .pl(u.p(4.))
-            .pr(u.p(7.))
-            .h(u.p(29.))
-            .aria_label("Back to Chat")
-            .tooltip(u.hint("Back to Chat  ·  Esc"))
-            .child(u.mark("left", 14., u.active()))
-            .child(
-                u.label(if tiny { "Chat" } else { "Back to Chat" }, 13., u.active())
-                    .font_weight(FontWeight::MEDIUM),
-            );
-        let heading = row()
-            .flex_none()
-            .gap(u.p(4.))
-            .child(
-                u.label(title, if compact { 16. } else { 21. }, u.text_primary)
-                    .font_weight(FontWeight::SEMIBOLD),
+        let mut header = studio::header(u, title, subtitle, width, false, cx);
+        let permissions = &self.ui.permissions;
+        let (label, explanation, icon, tone) = if page == 1 {
+            match (self.workspace.root.is_some(), self.ui.models.model()) {
+                (false, _) => (
+                    "Open a project to run an agent",
+                    "Drafts stay available in Chat.",
+                    "folder",
+                    u.active(),
+                ),
+                (true, None) => (
+                    "Connect a model",
+                    "You can write a draft while offline.",
+                    "models",
+                    u.active(),
+                ),
+                (true, Some(model)) => (
+                    model,
+                    "Plans update automatically. You approve other actions and sharing.",
+                    "check",
+                    u.status_success,
+                ),
+            }
+        } else {
+            (
+                "Approval required",
+                "Plans update automatically. Review other actions before sharing results.",
+                "lock",
+                u.status_success,
             )
-            .child(space())
-            .child(back);
-        let mut header = col()
-            .flex_none()
-            .gap(u.p(7.))
-            .mb(u.p(if compact { 15. } else { 23. }))
-            .child(heading)
-            .child(detail(u, subtitle));
+        };
+        header = header.child(
+            row()
+                .flex_none()
+                .gap(u.p(10.))
+                .p(u.p(if compact { 11. } else { 14. }))
+                .rounded(u.p(13.))
+                .bg(studio::material(u, tone, 0.1))
+                .border_1()
+                .border_color(tone.opacity(0.21))
+                .when(!illustrated, |r| r.child(studio::glyph(u, icon, 30., tone)))
+                .child(
+                    col()
+                        .flex_1()
+                        .gap(u.p(4.))
+                        .child(
+                            u.label(
+                                label.to_owned(),
+                                if compact { 15. } else { 18. },
+                                u.text_primary,
+                            )
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis_middle(),
+                        )
+                        .child(detail(u, explanation))
+                        .when(page == 2, |d| {
+                            let mut meter = row().gap(u.p(3.));
+                            for i in 0..agent::TOOLS.len() {
+                                let enabled = self.ui.tool_enabled(i) && (i != 1 || permissions[0]);
+                                meter =
+                                    meter.child(div().w(u.p(8.)).h(u.p(11.)).rounded(u.p(2.)).bg(
+                                        if enabled {
+                                            tone
+                                        } else {
+                                            u.text_secondary.opacity(0.18)
+                                        },
+                                    ));
+                            }
+                            d.child(
+                                row()
+                                    .mt(u.p(4.))
+                                    .gap(u.p(10.))
+                                    .flex_wrap()
+                                    .child(meter)
+                                    .child(
+                                        u.label(self.ui.permission_count_label(), 12., tone)
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    ),
+                            )
+                        })
+                        .when(page == 1, |d| {
+                            let project = self.workspace.root.is_none();
+                            let model = self.ui.models.model().is_none();
+                            let action = if project {
+                                "Open project"
+                            } else if model {
+                                "Choose model"
+                            } else {
+                                "Review tools"
+                            };
+                            d.child(
+                                row().mt(u.p(3.)).child(
+                                    u.hit("agent-setup", cx, move |s, _| {
+                                        if project {
+                                            s.open(Some(Sheet::Projects));
+                                        } else {
+                                            s.ui.assistant_mode(if model { 3 } else { 2 });
+                                        }
+                                    })
+                                    .role(gpui::Role::Button)
+                                    .aria_label(action)
+                                    .bg(u.select())
+                                    .px(u.p(9.))
+                                    .gap(u.p(5.))
+                                    .h(u.p(27.))
+                                    .child(
+                                        u.label(action, 12.5, u.active())
+                                            .font_weight(FontWeight::MEDIUM),
+                                    )
+                                    .child(u.mark(
+                                        "right",
+                                        12.,
+                                        u.active(),
+                                    )),
+                                ),
+                            )
+                        }),
+                )
+                .when(illustrated && page == 1, |r| {
+                    r.child(studio::agent_art(u, tone))
+                })
+                .when(illustrated && page == 2, |r| {
+                    r.child(studio::illustration(u, "assistant-access.svg", tone))
+                }),
+        );
         if book.review_permissions {
             let ready = self.ui.permissions[0] && self.ui.permissions[1];
             let hint = match (self.ui.permissions[0], self.ui.permissions[1]) {
                 (false, false) => "Enable Read files and Edit files to change the editor.",
                 (false, true) => "Enable Read files to check the original file.",
-                (true, false) => "Enable Edit files to change the editor without saving.",
-                (true, true) => "Permissions enabled. Return to Chat to apply or undo the edit.",
+                (true, false) => "Enable Edit files to apply the proposed change.",
+                (true, true) => "Permissions enabled. Return to Chat to review the proposed edit.",
             };
             header = header.child(
                 row()
@@ -293,21 +425,22 @@ impl ForgeShell {
             } else {
                 30.
             }))
-            .pt(u.p(if compact { 17. } else { 39. }))
+            .pt(u.p(if compact { 14. } else { 27. }))
             .pb(u.p(20.))
-            .child(header);
+            .child(header.mb(u.p(if compact { 15. } else { 22. })));
         for (index, &item) in self.ui.option_items().iter().enumerate() {
             let selected = book.option == Some(index);
             let hit = u
-                .hit(
+                .choice(
                     format!("assistant-option-{page}-{index}"),
+                    selected.then(|| u.active().opacity(0.075)),
                     cx,
                     move |s, cx| s.activate_option(index, cx),
                 )
                 .flex_none()
                 .gap(u.p(if tiny { 8. } else { 12. }))
                 .px(u.p(if compact { 7. } else { 12. }))
-                .py(u.p(if compact { 9. } else { 14. }))
+                .py(u.p(if compact { 9. } else { 11. }))
                 .border_1()
                 .border_color(if selected {
                     u.border_focus
@@ -321,16 +454,33 @@ impl ForgeShell {
                     (icon, title, detail)
                 }
                 Item::Sessions => {
-                    let label = "View agent sessions";
+                    let label = "Agent sessions";
+                    let count = book
+                        .items
+                        .iter()
+                        .filter(|chat| chat.agent && !chat.sample)
+                        .count();
                     body = body.child(
-                        hit.mt(u.p(7.))
-                            .aria_label(label)
-                            .justify_center()
-                            .child(
-                                u.label(label, 13.5, u.active())
-                                    .font_weight(FontWeight::MEDIUM),
-                            )
-                            .child(u.mark("right", 15., u.active())),
+                        studio::frame(
+                            u,
+                            hit.role(gpui::Role::Button)
+                                .when(selected, |d| d.aria_active_descendant())
+                                .aria_label(label)
+                                .child(studio::glyph(u, "history", 31., u.active()))
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .child(
+                                            u.label(label, 14., u.text_primary)
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                        )
+                                        .child(detail(u, format!("{count} in this project"))),
+                                )
+                                .child(u.mark("right", 15., u.active())),
+                            true,
+                            true,
+                        )
+                        .mt(u.p(4.)),
                     );
                     continue;
                 }
@@ -338,26 +488,20 @@ impl ForgeShell {
             };
             let tone = match item {
                 Item::Agent(1) | Item::Tool(3 | 4) => u.status_success,
-                Item::Agent(2) | Item::Tool(7..=9) => u.violet(),
+                Item::Agent(2) => u.color(0xc7a6ff, 0x7041af),
+                Item::Tool(7..=9) => u.violet(),
                 Item::Tool(2 | 6) => u.status_warning,
                 _ => u.active(),
             };
             let mut entry = hit
                 .aria_label(name)
-                .when(!tiny, |d| {
-                    d.child(
-                        row()
-                            .justify_center()
-                            .flex_none()
-                            .size(u.p(if compact { 30. } else { 36. }))
-                            .rounded(u.p(9.))
-                            .bg(tone.opacity(0.10))
-                            .child(
-                                u.icon(icon, if compact { 17. } else { 20. })
-                                    .text_color(tone),
-                            ),
-                    )
-                })
+                .when(selected, |d| d.aria_active_descendant())
+                .child(studio::glyph(
+                    u,
+                    icon,
+                    if compact { 30. } else { 37. },
+                    tone,
+                ))
                 .child(
                     col()
                         .flex_1()
@@ -366,33 +510,50 @@ impl ForgeShell {
                             u.label(name, if compact { 13.5 } else { 14.5 }, u.text_primary)
                                 .font_weight(FontWeight::MEDIUM),
                         )
-                        .child(detail(u, description)),
+                        .child(detail(u, description))
+                        .when(
+                            matches!(item, Item::Tool(1)) && !permissions[0] && permissions[1],
+                            |d| {
+                                d.child(u.label(
+                                    "Paused until Read files is on",
+                                    12.,
+                                    u.status_warning,
+                                ))
+                            },
+                        ),
                 );
             entry = match item {
-                Item::Agent(_) => entry.child(u.icon("right", 14.)),
+                Item::Agent(_) => entry
+                    .role(gpui::Role::Button)
+                    .tooltip(u.hint(format!("Start a {name} draft")))
+                    .child(u.icon("right", 14.)),
                 Item::Tool(i) => {
                     let on = self.ui.tool_enabled(i);
+                    let needs_read = i == 1 && !permissions[0];
                     entry
-                        .aria_selected(on)
-                        .aria_value(if on { "Enabled" } else { "Disabled" })
+                        .role(gpui::Role::Switch)
+                        .aria_toggled(if on {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .aria_value(if needs_read {
+                            "Requires Read files"
+                        } else if on {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        })
+                        .when(needs_read && !tiny, |d| {
+                            d.tooltip(u.hint("Edit files also requires Read files"))
+                        })
                         .child(u.switch_track(name, on))
                 }
                 _ => unreachable!(),
             };
             let first = page == 1 || matches!(index, 0 | 3 | 5 | 7);
             let last = page == 1 || matches!(index, 2 | 4 | 6 | 9);
-            let group_row = col()
-                .flex_none()
-                .px(u.p(4.))
-                .bg(if full { u.bg_surface } else { u.bg_canvas })
-                .border_x_1()
-                .border_color(u.hairline())
-                .when(first, |d| d.rounded_t(u.p(13.)).border_t_1().pt(u.p(4.)))
-                .when(!first, |d| {
-                    d.child(div().mx(u.p(9.)).h(px(1.)).bg(u.hairline()))
-                })
-                .when(last, |d| d.rounded_b(u.p(13.)).border_b_1().pb(u.p(4.)))
-                .child(entry);
+            let group_row = studio::frame(u, entry, first, last);
             let group = if page == 2 {
                 match index {
                     0 => Some("Workspace"),
@@ -402,44 +563,26 @@ impl ForgeShell {
                     _ => None,
                 }
             } else {
-                None
+                (index == 0).then_some("Roles")
             };
             body = body.child(
                 col()
                     .flex_none()
-                    .when_some(group, |d, name| {
-                        d.child(
-                            u.label(name, 12., u.text_secondary)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .mt(u.p(12.))
-                                .mb(u.p(7.)),
-                        )
-                    })
-                    .when(page == 1, |d| {
-                        d.mb(u.p(10.))
-                            .border_l_2()
-                            .border_color(tone.opacity(0.68))
-                            .pl(u.p(8.))
-                    })
+                    .when_some(group, |d, name| d.child(studio::caption(u, name)))
+                    .when(first && page == 2 && index > 0, |d| d.mt(u.p(15.)))
+                    .when(page == 1, |d| d.mb(u.p(8.)))
                     .child(group_row),
             );
         }
-        row()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .justify_center()
-            .items_stretch()
-            .track_focus(&self.options_focus)
-            .child(
-                div()
-                    .flex_1()
-                    .max_w(u.p(708.))
-                    .relative()
-                    .overflow_hidden()
-                    .child(body)
-                    .child(gpui_component::scroll::Scrollbar::vertical(scroll)),
-            )
+        if page == 2 {
+            body = body.child(
+                detail(u, "Changing access stops a running agent. Extra permissions reset when you switch projects.")
+                    .flex_none()
+                    .mt(u.p(13.))
+                    .mx(u.p(2.)),
+            );
+        }
+        studio::panel(u, body, scroll).track_focus(&self.options_focus)
     }
 }
 
@@ -455,6 +598,37 @@ pub(super) fn detail(u: &Ui, text: impl Into<SharedString>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_actions_refocus_the_new_model_list_and_cancel_removal() {
+        let mut ui = Session::default();
+        ui.assistant_mode(3);
+        ui.chats.confirm_forget = true;
+        ui.choose_option(3);
+        assert!(!ui.chats.confirm_forget);
+        ui.activate_provider(Source::Ollama);
+        ui.reveal_connection();
+        assert_eq!(ui.chats.option, Some(0));
+        assert!(matches!(ui.option_items()[0], Item::ChooseModel));
+        ui.activate_provider(Source::Offline);
+        ui.reveal_connection();
+        assert_eq!(ui.chats.option, None);
+        ui.chats.confirm_forget = true;
+        ui.assistant_mode(2);
+        assert!(!ui.chats.confirm_forget);
+    }
+
+    #[test]
+    fn context_tool_count_agrees_with_effective_access() {
+        let mut ui = Session {
+            permissions: [false, true],
+            ..Default::default()
+        };
+        assert_eq!(ui.permission_count_label(), "0 of 10 enabled");
+        ui.toggle_tool(0);
+        ui.toggle_tool(5);
+        assert_eq!(ui.permission_count_label(), "3 of 10 enabled");
+    }
 
     #[test]
     fn review_focus_points_to_the_first_missing_permission_without_granting_it() {

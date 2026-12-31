@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod agent_activity;
 mod missions;
+pub use agent_activity::{
+    ActivityDecision, ActivityEvent, ActivityRole, ActivityStatus, ActivityTool, AgentActivity,
+};
 pub use missions::MissionDraft;
-
-const SCHEMA_VERSION: i64 = 2;
 
 /// The visible, workspace-relative file names. Preview contents stay on disk.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +98,7 @@ impl StateStore {
                 )
                 .map_err(|e| ForgeError::Storage(format!("sqlite migration v1 failed: {e}")))?;
         }
-        if current < SCHEMA_VERSION {
+        if current < 2 {
             self.conn
                 .execute_batch(
                     "BEGIN IMMEDIATE;
@@ -111,6 +113,27 @@ impl StateStore {
                      COMMIT;",
                 )
                 .map_err(|e| ForgeError::Storage(format!("sqlite migration v2 failed: {e}")))?;
+        }
+        if current < 3 {
+            self.conn
+                .execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE IF NOT EXISTS agent_activity_opt_in (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         workspace TEXT UNIQUE NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS agent_activity (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         workspace TEXT NOT NULL,
+                         consent INTEGER NOT NULL,
+                         body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) <= 8192)
+                     );
+                     CREATE INDEX IF NOT EXISTS agent_activity_workspace_id
+                         ON agent_activity(workspace, id DESC);
+                     INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', '3');
+                     COMMIT;",
+                )
+                .map_err(|e| ForgeError::Storage(format!("sqlite migration v3 failed: {e}")))?;
         }
         Ok(())
     }

@@ -84,6 +84,9 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("editor.goto", "Go to line", "ctrl-g"),
     ("editor.format", "Format document", "alt-shift-f"),
     ("editor.comment", "Toggle comment", "ctrl-/"),
+    ("editor.select_line", "Select line", "ctrl-l"),
+    ("editor.move_up", "Move line up", "alt-up"),
+    ("editor.move_down", "Move line down", "alt-down"),
     ("editor.duplicate", "Duplicate line", "ctrl-shift-d"),
     ("editor.delete_line", "Delete line", "ctrl-shift-k"),
     ("editor.match", "Select next match", "ctrl-d"),
@@ -94,6 +97,12 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("editor.next", "Next tab", "ctrl-tab"),
     ("editor.previous", "Previous tab", "ctrl-shift-tab"),
     ("editor.reload", "Reload clean file", "ctrl-r"),
+    ("editor.fold_region", "Fold current region", "ctrl-alt-["),
+    (
+        "editor.unfold_region",
+        "Unfold current region",
+        "ctrl-alt-]",
+    ),
     ("editor.fold", "Fold all", "ctrl-shift-["),
     ("editor.unfold", "Unfold all", "ctrl-shift-]"),
     ("editor.cursor_above", "Add cursor above", "ctrl-alt-up"),
@@ -559,6 +568,11 @@ impl ForgeShell {
             }
             "editor.fold"
             | "editor.unfold"
+            | "editor.fold_region"
+            | "editor.unfold_region"
+            | "editor.select_line"
+            | "editor.move_up"
+            | "editor.move_down"
             | "editor.delete_line"
             | "editor.duplicate"
             | "editor.duplicate_up" => {

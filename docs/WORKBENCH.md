@@ -43,6 +43,7 @@ Press **F1** for the full reference. Press **Tab** to customize an action, use *
 | Undo and redo | Ctrl Z, Ctrl Y |
 | Find, replace, select next or all occurrences | Ctrl F, Ctrl H, Ctrl D, Ctrl Shift L |
 | Add a cursor above or below | Ctrl Alt ↑ or Ctrl Alt ↓ |
+| Fold or unfold the current region | Ctrl Alt [ or Ctrl Alt ] |
 | Fold or unfold all | Ctrl Shift [ or Ctrl Shift ] |
 | Suggestions, format, wrap | Ctrl Space, Alt Shift F, Alt Z |
 | Adjust editor type size or image zoom, reset | Ctrl +, Ctrl −, Ctrl 0 |
@@ -65,28 +66,45 @@ Useful Vim motions include **h j k l**, **w b e**, **gg** and **G**. Try **v** o
 - **Ctrl P** finds files. **Ctrl Shift O** jumps to a symbol in the active file. **Ctrl Shift F** searches saved project text. It respects ignore rules, skips hidden entries, `target` and `node_modules`, and shows up to 150 matches. In Compass it searches the in-memory files, including edits.
 - Press **Ctrl N** for a scratch tab. Use **Save As** to create a new project-relative path such as `src/routes/day_one.rs`. Wrenna can create missing folders. Choose a visible path inside the project without parent-directory components or symbolic links. Text files must be UTF-8, at most 8 MiB, without NUL bytes.
 - If the file on disk changed since you opened it, keep the tab, save your edits under another name and compare the two copies. Save or discard modified tabs before leaving a project. Unsaved changes are held in memory.
-- In the VS Code preset, **Alt Shift ↓ / ↑** duplicates lines, **Ctrl Shift K** deletes lines and **Ctrl /** toggles comments. **Alt Shift F** formats JSON directly. For Rust and Go, install `rustfmt` or `gofmt` and make sure the editor can find the command on PATH.
+- From inside a foldable block, press **Ctrl Alt [** to collapse it. The caret moves to the opening line. Press **Ctrl Alt ]** there to expand it. Jumping to a line inside a folded block reveals the destination.
+- In the VS Code preset, **Ctrl L** selects a line, **Alt ↑ / ↓** moves lines, **Alt Shift ↓ / ↑** duplicates lines, **Ctrl Shift K** deletes lines and **Ctrl /** toggles comments. With multiple cursors these commands act on each selected block, combining overlapping lines. **Alt Shift F** formats JSON directly. For Rust and Go, install `rustfmt` or `gofmt` and make sure the editor can find the command on PATH.
 - **Preview** shows the outline for supported source files, renders small Markdown documents and displays supported images. The route card is specific to Sierra. **Ctrl Shift B** toggles the inspector. Switch between **Preview** and **Assistant** from its header.
 
 ### Snippets and completion
 
-In an HTML file, type `!` on a blank line and accept the HTML5 document with **Tab**. Replace the language, title and body in order. **Tab** advances, **Shift Tab** goes back and **Esc** ends placeholder navigation. Use **Ctrl Space** to ask for suggestions again.
+In an HTML file, type `!` on a blank line and press **Tab** to insert an HTML5 document. Replace the language, title and body in order. **Tab** advances, **Shift Tab** goes back and **Esc** ends placeholder navigation. To insert an element, try `div` or `<div` and press **Tab**. Inside a start tag, type an attribute prefix such as `hre` in `<a hre` and press **Tab** to complete it. Use **Ctrl Space** to ask for suggestions again. Use the arrow keys and **Tab** to accept the highlighted item.
 
-Try `grid` in CSS, `fn` in JavaScript or TypeScript, `def` in Python, `test` in Rust and `main` in C or C++. Built-in language support also covers Java, Go, JSON and other formats. Completion combines templates, language keywords, local words and enabled extension snippets. The outline and syntax checks use the current document. They do not resolve types across the project.
+Type `</` to suggest closing tags, starting with the nearest open element. Inside `<style>`, try the CSS template `grid`. Inside `<script>`, try the JavaScript template `fn`. Wrenna checks nearby markup, so suggestions can be incomplete in a long block.
+
+Other templates include `fn` in TypeScript, `def` in Python, `test` in Rust and `main` in C or C++. Built-in language support also covers Java, Go, JSON and other formats. The outline and syntax checks use the current document.
+
+Completion combines templates, language keywords, nearby words and enabled extension snippets. In a project file, a matching prefix can also suggest declarations from other files, with the symbol kind, path and line number. JavaScript, TypeScript and TSX share suggestions, as do C and C++. These matches come from syntax. Check visibility and imports before using a symbol.
+
+The index stays in memory and respects the same ignore rules as file search. It uses open buffers when available, so a suggestion can reflect an unsaved change. Scans are limited to two seconds, 384 candidate files and 12 MiB of source text. Large projects may have partial results. Allow a few seconds after edits for suggestions to refresh.
 
 ## Project map
 
-Open a project and choose **Project map** in Mission Control or the command palette. **Import symbols** brings the active file's outline into the diagram. Select a source node and choose its location to jump to the definition. Import again to pick up changes.
+Open a saved source file and choose **Project map** in Mission Control or the command palette. **Refresh symbols** adds the first 60 symbols in the active file’s outline. Double-click a source node or choose **Go to code** to jump to its definition.
 
-Choose **New**, select the node type, enter a label and notes and choose **Add node**. Drag a node to move it. To connect two nodes, select the first, choose **Link** and click the second. **Arrange** lays out the diagram by relationship. **Undo** restores the previous map change. Each project has its own JSON file under `maps` in the local app data folder. Variable and state notes are manual annotations.
+Refresh again after editing the file. Matching nodes keep their positions and notes as line numbers change. If a symbol disappears, Wrenna keeps edited or manually linked nodes as ordinary cards. It keeps unmatched nodes when the file has syntax errors or exceeds the import limit.
+
+Choose **New**, select the node type, enter a label and notes and choose **Add node**. To connect two nodes, select the first, choose **Link** and click the second. Repeat to remove the connection. Accent-colored arrows show manual links. Muted arrows show the source hierarchy.
+
+Drag a node to move it. Drag the grid or scroll to pan. Pinch or use **Command** on macOS or **Ctrl** elsewhere while scrolling to zoom around the pointer. **Fit** frames the diagram and **Arrange** lays it out by relationship.
+
+With the canvas focused, use the arrow keys to select a nearby node. **Enter** opens a source location or focuses the label of a manual node. **Ctrl N** starts a new node. To connect two nodes, press **Ctrl L** on the first, move to the second with the arrow keys and press **Enter**. **Esc** cancels linking. **Ctrl 0** fits the entire map. Use **Tab** to move between the canvas and the edit fields.
+
+Press **Ctrl F** to find nodes by name, type or value. **Enter** steps forward through matches, **Shift Enter** steps back and **Esc** closes search. **Undo** and **Redo** keep up to 16 map changes while the diagram is open. When the canvas has focus, use **Ctrl Z** and **Ctrl Shift Z**. Wrenna saves each project’s map as JSON under `maps` in the local app data folder. Variable and state notes are manual annotations.
 
 ## Run commands and review changes
 
 **Terminal** runs an interactive shell in the project folder. Use **Ctrl + backtick** to reach it. Each tab has its own shell, working directory and command history. Open up to eight tabs and split the terminal to see two at once. **Ctrl C** interrupts the foreground job. Closing a terminal ends its session. A project switch closes that project's terminals.
 
-- **Ctrl Shift T / W** opens or closes a terminal. **Ctrl Tab** selects another terminal while the shell has focus.
-- **Ctrl Shift F** searches the visible terminal and up to 2,000 lines of scrollback. **Esc** returns to the shell. Use **Shift Page Up / Page Down** to scroll.
-- Drag to select text. **Ctrl Shift C / V** copies or pastes. On macOS use **Command C / V / F**. Check pasted commands, especially multiline text that a shell can execute immediately.
+- With the shell focused, **Ctrl Shift T / W** opens or closes a terminal. **Ctrl Tab** selects another terminal. These shortcuts and **Ctrl Shift D** use Control even on macOS.
+- **Ctrl Shift D** opens a second shell beside the current one. Press it again to collapse the split and keep both tabs running. To pair two existing shells, **Shift-click** another tab. Drag the divider to resize the panes or double-click it to restore equal widths.
+- **Ctrl Shift F** searches the visible terminal and up to 2,000 lines of scrollback. **Enter** and **Shift Enter** move between individual matches, including matches on the same line. **Esc** returns to the shell. Use **Shift Page Up / Page Down** to scroll.
+- When viewing older output, choose **Jump to latest output** to return to the bottom.
+- Drag to select text, double-click a path or triple-click a line. When an interactive program handles mouse events, hold **Shift** to select locally. **Ctrl Shift C / V** copies or pastes. On macOS use **Command C / V / F**. Paste accepts up to 128 KiB. Multiline paste requires a shell with bracketed paste enabled. If a command stops reading input, you can still resize or close its tab.
 
 **Run** and **Tasks** share a separate history of up to 64 one-off commands. Each starts in the project directory with `sh` on Linux and macOS or `cmd.exe` on Windows. Output streams into Tasks, which keeps the last 64 KiB. Use **Stop** to cancel. Agent commands use this same runner. Commands have your operating system permissions.
 
@@ -112,7 +130,7 @@ Open **Model Cockpit** with **Ctrl 5**, or go to **Models** in Assistant. Wrenna
 | Connection | Setup |
 | --- | --- |
 | **Ollama** | Start a local Ollama server with a model installed. Wrenna uses `http://127.0.0.1:11434/v1` without an API key. |
-| **OpenAI & compatible** | Enter an HTTPS base including the version, the relative Chat Completions path, a model ID and an optional API key. Use the same option for compatible third-party gateways. |
+| **OpenAI & compatible** | Enter an HTTPS base including the version, then choose **Chat Completions** or **Responses**. Enter a model ID and an optional API key. For custom gateways, edit the relative path. Paths ending in `/responses` use the Responses API. |
 | **Anthropic Claude** | Enter the API base, relative Messages path, model ID and API key. The default path is `messages` under `https://api.anthropic.com/v1`. |
 | **Launch environment** | Set `FORGE_AI_BASE_URL` in the launch environment. Choose an OpenAI-compatible base, including the version segment if required. The client appends `/models` and `/chat/completions`. |
 
@@ -133,20 +151,36 @@ $env:FORGE_AI_BASE_URL = 'http://127.0.0.1:8080/v1'
 
 Choose **Launch environment** in the app after launch. **Discover models** contacts the selected provider to list models. You can also enter an exact model ID manually. A provider may charge for requests or retain content. Check its terms before sharing work.
 
-**Use connection** applies the connection to the current window. The optional keychain switch replaces the one saved model connection, including its host, endpoint, model and key. **Use saved connection** restores it on request. **Forget saved connection** removes the saved entry. Switch to **Offline** to stop using an active connection. A blank key never borrows a previous key.
+**Use connection** applies the connection to the current window. After connecting, the model selector appears at the top of **Models**. Use **↑ / ↓** to move between options and **Enter** to choose one. A blank key never borrows a previous key.
 
-Under **Subscription sign-in**, **Codex with ChatGPT** and **Claude Code** launch the corresponding official CLI from your PATH in the project's Terminal. Install the provider's CLI separately and sign in there if your plan supports it. The CLI uses its own permissions, history and authentication. Wrenna does not copy the subscription token into an API connection.
+The optional keychain switch replaces the one saved model connection, including its host, endpoint, model and key. **Use saved connection** restores it on request. To delete the saved profile and key, choose **Forget saved connection**, then click **Remove** or press **Shift Enter**. **Esc** cancels. Switch to **Offline** to stop using an active connection.
+
+Under **Official subscription tools**, **Codex with ChatGPT** and **Claude Code** open the corresponding official CLI in a separate terminal session in the current project. Install it separately and sign in there if your plan supports it. Wrenna looks for executables on PATH and in common installation folders outside the project. On Windows install a native `.exe` such as a WinGet distribution. A batch file alone cannot launch the CLI. The CLI uses its own permissions, history and authentication. Wrenna does not copy the subscription token into an API connection.
 
 ### Run an agent
 
 1. Choose a model with tool calling. In **Tools**, select what the agent can request. A fresh project enables reading. Editing also requires reading. Commands, Git changes, GitHub access, collaboration drafts, extensions and project planning have separate controls. Changing access stops a running agent.
 2. In **Agents**, choose **Developer**, **Reviewer** or **Researcher**. Edit the goal and press **Enter**. Review the exact prompt, destination, files, optional history and tool list. Confirm with **Ctrl Enter**.
-3. The agent can maintain a plan and make up to 24 tool calls. Review the proposed action. **Allow once** performs it. **Decline** reports the decision without executing the action. Commands can access files outside the project. An approved GitHub operation can publish content to other people.
-4. Inspect each result. **Share result** sends it back to the configured provider. **Withhold** sends a refusal without the result. Check for secrets and proprietary code before sharing. Large results are truncated. Older tool exchanges can leave the model's context as the task grows.
-5. **Edit files** writes reviewed replacements to disk, up to 12 files in one batch. Save dirty tabs first. The agent checks every original before writing. An I/O error during the batch can leave earlier files saved. Inspect **Changes** and run tests. For a buffer-only suggestion use **Suggest edit** instead.
-6. **Alt S** stops the request. A stopped request cannot recall sent data or reverse completed actions. Look under **Agents → View agent sessions** for previous plans and decisions in this project's conversation history. Switching chats or projects stops a running task. Chat history lasts until the app closes.
+3. The agent can make up to 24 tool calls. Updates to its task plan are automatic. You review every other action, including changes to missions and the project map. **Allow once** performs it. **Decline** reports the decision without executing the action. For keyboard review press **Alt R** to focus **Decline** or **Withhold**, then **Tab** for the other choice. **Enter** activates the focused action. Use **↑ / ↓**, **Page Up / Page Down** or **Home / End** to scroll a preview, and **← / →** to switch pages. **Esc** returns to the composer. Commands can access files outside the project. An approved GitHub operation can publish content to other people.
+4. Inspect each result. **Share result** sends it back to the configured provider. **Withhold** sends a refusal without the result. Check for secrets and proprietary code before sharing. Large results are truncated. Older tool exchanges can leave the model's context as the task grows. An exact repeat of a declined action or a request whose result you withheld stops that run. Other requests still require approval.
+5. **Edit files** writes up to 12 reviewed replacements per batch, including new files and multiple changes to the same file. Existing text must match exactly once and replacements may not overlap. Save dirty tabs first. The agent checks every original before writing. Cancellation is checked between files. Stopping the batch or encountering an I/O error can leave earlier files saved. Inspect **Changes** and run tests. For a buffer-only suggestion use **Suggest edit** instead.
+6. **Alt S** stops the request. A stopped request cannot recall sent data or reverse completed actions. Look under **Agents → Agent sessions** for previous plans and decisions in this project's conversation history. Switching chats or projects stops a running task. Chat history lasts until the app closes.
 
-The agent can prepare a team draft, create a mission or map node, list installed extensions and insert a template. You decide when to send a collaboration draft. Agent access to a shell is as broad as your own shell access. It can change files or send data even when other tools are disabled.
+### Review editor context and Git changes
+
+With **Read files** enabled, an agent can ask to inspect open project tabs or the current selection. The tabs view lists eligible paths, languages and save status. The selection view includes up to 16 cursor positions or selected ranges and their text, including unsaved edits. It omits surrounding lines and flags oversized selections. Check the result before choosing **Share result**. To narrow a search of saved files, ask the agent to filter paths by a fragment such as `src/`.
+
+Agent Git approvals apply to the state you reviewed. Wrenna rechecks the relevant file, staged content or branch tips before staging, unstaging, committing or switching branches. A push or pull also checks the local commit. If that state changes, inspect the changes and request a fresh review. After cancellation, an approved save or Git operation may still be finishing. Wait for it to complete before retrying a write.
+
+The agent can prepare a team draft or create a mission or map node. You decide when to send a collaboration draft. With **Extensions** enabled, it can list installed packs and their status, open the extension manager or use an enabled template to create an unsaved tab. Listing packs uses the current local snapshot and sends no template bodies. Agent access to a shell is as broad as your own shell access. It can change files or send data even when other tools are disabled.
+
+### Save agent activity on this device
+
+Open **Agents → Agent sessions → Recent agent activity**, or choose the history icon in **Conversations**. **Save activity** is off by default. Turn it on separately in each project where you want a local record of future runs. The Sierra example and smoke tests omit this feature.
+
+Select a run to see its role, times, status, plan updates and approval decisions. The profile database keeps up to 30 runs per project and 300 in total. It excludes prompts, file contents, command text, tool results, model identifiers and credentials. These records never enter provider context. **No final status** means the app has no recorded outcome for that run.
+
+Turning off saving keeps existing records. To remove them from this project's history, choose **Clear** then **Confirm clear**. This leaves other projects and the current conversation alone.
 
 ### Review a request and apply an edit
 
@@ -156,7 +190,7 @@ The agent can prepare a team draft, create a mission or map node, list installed
 4. Review a proposed change as a diff. The model must describe one unambiguous replacement. **Ctrl Alt O** opens the file and **Ctrl Alt C** copies the patch. Enable **Read files** and **Edit files** in **Tools** before **Ctrl Alt A** to apply it.
 5. Apply changes the editor buffer. Check the result before saving with **Ctrl S**. **Ctrl Alt Z** undoes an unchanged, unsaved proposal. If the file, tab or project changed, request a fresh suggestion.
 
-Regular chat responses cannot call tools. Review generated code as you would any proposed patch.
+OpenAI-compatible and Anthropic chats stream text as it arrives. A gateway can also return one complete response. Suggested edits stay hidden until the entire change passes validation. Regular chat responses cannot call tools. Review generated code as you would any proposed patch.
 
 ## Extensions
 
@@ -199,9 +233,20 @@ Use **Refresh profile** for a new snapshot. The chart groups up to 100 recent pu
 
 ### Repositories and reviews
 
-Open **GitHub and local history** from the command palette. **Local history** and **Local diff** work without an account. For GitHub access, choose **Connect GitHub** or **Authorize repositories**. The `repo` scope allows reading and writing private repositories your account can access. Organization policies may require separate approval.
+Open **GitHub and local history** from the command palette. **Local history** and **Local diff** work without an account. Select a local commit to see its changes against its first parent. For the first commit, the diff shows every file it added. Enter another base branch or commit to change the comparison.
+
+Use **Ctrl Tab** to move through commands and the arrow keys to preview a selection. Press **Enter** to choose it. Use **Tab** between fields, then **Ctrl Enter** to submit. Operations that change a repository first show a review. Press **Ctrl Shift Enter** to confirm the reviewed operation or **Esc** to return to the form.
+
+Press **Ctrl ↓** to focus results. Use **↑ / ↓** to move, **Enter** to open an item or toggle a patch and **Alt ←** to return to the previous list. **Page Up / Page Down** scroll within the current page. **Ctrl Page Up / Page Down** load the previous or next page when available. In a commit list, **Ctrl C** copies the highlighted commit ID.
+
+For GitHub access, choose **Connect GitHub** or **Authorize repositories**. The `repo` scope allows reading and writing private repositories your account can access. Organization policies may require separate approval.
 
 - **Repositories** lists accessible projects. Select one or enter `owner/name`. Choose **Create repository** for a new project. Check visibility before confirming. **Clone** needs a new absolute folder under an existing directory.
 - **Fetch**, **Pull · fast-forward** and **Push** use the matching GitHub origin. Save open edits and start with a clean checkout before pulling. If branches diverge, merge or rebase manually. Push sends commits from the current branch.
-- Choose **Issues** or **Pull requests**, then select an item to read its details and conversation. Use the actions to create, edit, comment, close or reopen. For a pull request, inspect **Changed files** before approving, requesting changes or merging. **Activity**, **Branches**, **Commits** and **Compare** show repository history. Large patches may be shortened or absent.
+- Choose **Issues** or **Pull requests**, then select an item to read its details and conversation. **Edit title and body** loads the existing text and sends only changed fields. If someone changes the text before you submit, reopen the item and review their edits. You can also comment, close or reopen.
+- Open **Changed files** to inspect the base and head commits of a pull request. Expand a path to review its patch. Check each page before approving, requesting changes or merging. Wrenna checks both commits again before submitting the action. If either has moved, reload **Changed files** and review the new version.
+- Open an entry in **Branches** or **Commits** to inspect the selected commit and expand its file patches. File pages stay on that commit even if the branch advances. Large patches may be shortened or absent.
+- In **Compare**, leave **Base** blank and enter a branch or commit in **Head** to inspect one commit. Fill both fields to compare revisions. For a fork, use a base such as `main` and a head such as `owner:feature`. The same `owner:branch` form works for the source of a new pull request.
 - Review the destination, operation and content before confirming a write. Agent GitHub tools require their own permissions and one-time decisions. A completed push, comment or merge cannot be undone by stopping the agent.
+
+With **Read GitHub** enabled, an agent can page through lists and changed files, inspect a branch or commit and compare revisions with `base...head`. Before an agent can edit an issue or pull request, approve a read of that numbered item and share the current details in the same run. Enable **Change GitHub** before starting the run. Review the proposed changes before approving the edit. Blank fields keep their current values unless the agent explicitly requests removal of the description. If a field being edited has changed on GitHub, read the item again and review the updated proposal.

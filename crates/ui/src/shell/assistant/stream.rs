@@ -147,6 +147,9 @@ impl ForgeShell {
             || prompt
             || search
             || self.options_focus.is_focused(window);
+        if self.agent_review_key(key, window, focused, cx) {
+            return true;
+        }
         if focused
             && (cockpit || self.ui.assistant == 3)
             && ctrl
@@ -163,7 +166,10 @@ impl ForgeShell {
         if key.modifiers.alt {
             if focused && !ctrl && !key.modifiers.shift {
                 match key.key.as_str() {
-                    "s" if self.ui.models.running() => self.ui.stop_chat(),
+                    "s" if self.ui.models.running() => {
+                        self.ui.stop_chat();
+                        self.refresh_activity();
+                    }
                     "f" if self.ui.composer_visible(view) => self.pick_attachments(cx),
                     "e" if self.ui.composer_visible(view) => self.toggle_edit(),
                     _ => return false,
@@ -198,6 +204,20 @@ impl ForgeShell {
                 return true;
             }
             return false;
+        }
+        // A submit-on-enter textarea propagates Enter. Consume that key so
+        // the platform cannot also append a newline to the submitted draft.
+        // Suggestions own Enter while their menu is visible.
+        if prompt
+            && key.key == "enter"
+            && !self.ui.chats.menu
+            && self.suggestions(cx).is_empty()
+            && let Some(input) = &self.ui.composer
+            && !input.read(cx).is_composing()
+        {
+            self.ui.prompt.text = input.read(cx).text().to_string();
+            self.submit_prompt(cx);
+            return true;
         }
         if view == View::Ai
             && !prompt
@@ -243,6 +263,9 @@ impl ForgeShell {
         }
         if book.menu {
             book.menu = false;
+        } else if book.activity.take().is_some() {
+            book.find = true;
+            return true;
         } else {
             book.reset_panels();
         }
@@ -303,7 +326,11 @@ impl ForgeShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.ui.chats.history || self.ui.sheet.is_some() || !self.ui.assistant_visible(view) {
+        if !self.ui.chats.history
+            || self.ui.chats.activity.is_some()
+            || self.ui.sheet.is_some()
+            || !self.ui.assistant_visible(view)
+        {
             return;
         }
         let book = &mut self.ui.chats;
@@ -367,6 +394,37 @@ impl ForgeShell {
     }
     pub(super) fn history_view(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
         let book = &self.ui.chats;
+        if let Some(panel) = &book.activity {
+            return col()
+                .flex_1()
+                .w_full()
+                .max_w(u.p(760.))
+                .p(u.p(14.))
+                .gap(u.p(12.))
+                .child(
+                    row()
+                        .gap(u.p(7.))
+                        .child(tool(
+                            u,
+                            "chat-activity-back",
+                            "left",
+                            "Conversations  ·  Esc",
+                            cx,
+                            |s, cx| s.toggle_activity(cx),
+                        ))
+                        .child(u.title("Recent agent activity"))
+                        .child(space())
+                        .child(tool(
+                            u,
+                            "close-chat-activity",
+                            "close",
+                            "Return to chat",
+                            cx,
+                            |s, _| s.ui.show_chat(),
+                        )),
+                )
+                .child(self.activity_panel(u, panel, cx));
+        }
         let matches = self.history_matches(cx);
         let frame = Self::list_keys(col(), matches.len(), cx);
         let mut list = col()
@@ -432,6 +490,16 @@ impl ForgeShell {
                     .gap(u.p(9.))
                     .child(u.title("Conversations"))
                     .child(space())
+                    .when(self.activity_store().is_some(), |d| {
+                        d.child(tool(
+                            u,
+                            "chat-local-activity",
+                            "history",
+                            "Recent agent activity",
+                            cx,
+                            |s, cx| s.toggle_activity(cx),
+                        ))
+                    })
                     .child(tool(
                         u,
                         "close-chat-history",
@@ -466,7 +534,7 @@ impl ForgeShell {
                 .h(u.p(29.))
                 .aria_label("Assistant sections")
                 .tooltip(u.hint("Chat, agents, tools, models and file preview"))
-                .child(u.icon("ai", 18.).text_color(u.active()))
+                .child(u.brand(22.))
                 .when(w >= 300., |d| {
                     d.child(
                         u.text(if self.ui.assistant == 0 {
@@ -614,7 +682,7 @@ impl ForgeShell {
                 .justify_center()
                 .items_center()
                 .gap(u.p(9.))
-                .child(u.icon("ai", 39.).text_color(u.active()))
+                .child(u.brand(55.))
                 .child(
                     u.label(title, 22., u.text_primary)
                         .font_weight(FontWeight::SEMIBOLD),
@@ -649,7 +717,7 @@ impl ForgeShell {
             .justify_center()
             .items_center()
             .gap(u.p(12.))
-            .child(u.icon("ai", 32.).text_color(u.ink()))
+            .child(u.brand(43.))
             .child(
                 u.label(title, 17., u.text_primary)
                     .font_weight(FontWeight::SEMIBOLD),
@@ -815,7 +883,7 @@ impl ForgeShell {
                                 .h(u.p(23.))
                                 .gap(u.p(5.))
                                 .tooltip(u.hint("Choose a role for a new chat"))
-                                .child(u.icon("bot", 14.))
+                                .child(u.brand(16.))
                                 .child(u.sub(role_name(chat.role))),
                         )
                         .child(space())
@@ -1061,6 +1129,9 @@ impl ForgeShell {
                     .rounded(u.p(10.))
                     .bg(u.status_warning.opacity(0.08))
                     .child(options::detail(u, error.clone()).text_color(u.text_primary))
+                    .when(self.ui.chats.active().agent && !a.lines.is_empty(), |d| {
+                        d.child(options::detail(u, "Retry starts a new request. Check for completed changes before repeating an action."))
+                    })
                     .when(!self.ui.models.running(), |d| {
                         d.child(
                             u.hit(format!("retry-{i}"), cx, move |s, cx| s.retry_prompt(i, cx))
@@ -1081,7 +1152,32 @@ impl ForgeShell {
         }
         if !a.lines.is_empty() {
             let mut table = col().flex_none().gap(u.p(if full { 9. } else { 14. }));
-            for (j, (label, value)) in a.lines.iter().enumerate() {
+            let total = a.lines.len();
+            let mut skip = 0;
+            if a.exchange.is_some() && total > 4 {
+                let expanded = a.steps_expanded;
+                let label = if expanded {
+                    "Show recent steps".to_string()
+                } else {
+                    skip = total - 3;
+                    format!("Show all {total} steps")
+                };
+                table = table.child(
+                    u.hit(format!("agent-steps-{i}"), cx, move |s, _| {
+                        s.ui.chats.active_mut().turns[i].1.steps_expanded = !expanded;
+                    })
+                    .gap(u.p(6.))
+                    .h(u.p(25.))
+                    .aria_expanded(expanded)
+                    .aria_label(label.clone())
+                    .child(u.mark(if expanded { "down" } else { "right" }, 13., u.active()))
+                    .child(
+                        u.label(label, 13., u.active())
+                            .font_weight(FontWeight::MEDIUM),
+                    ),
+                );
+            }
+            for (j, (label, value)) in a.lines.iter().enumerate().skip(skip) {
                 table = table.child(
                     row()
                         .gap(u.p(9.))

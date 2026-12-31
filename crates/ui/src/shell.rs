@@ -136,6 +136,11 @@ impl SplitArea {
         let min = (280. / self.0).clamp(LayoutState::MIN_SPLIT_RATIO, 0.5);
         requested.clamp(min, 1. - min)
     }
+
+    fn terminal_ratio(self, requested: f32) -> f32 {
+        let min = (160. / self.0).clamp(0.15, 0.5);
+        requested.clamp(min, 1. - min)
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -186,6 +191,7 @@ enum Edge {
     Right,
     Bottom,
     Split(SplitArea),
+    Terminal(SplitArea),
 }
 struct Drag {
     edge: Edge,
@@ -252,6 +258,7 @@ struct Session {
     last_view: Option<View>,
     chat_visible: bool,
     drag: Option<Drag>,
+    terminal_ratio: Option<f32>,
     no_motion: bool,
 }
 
@@ -584,12 +591,19 @@ impl ForgeShell {
     }
 
     fn open(&mut self, sheet: Option<Sheet>) {
+        // Transfer focus once on entry and exit. Sheets with their own
+        // sets of fields manage subsequent focus changes themselves.
+        if [self.ui.sheet, sheet]
+            .into_iter()
+            .any(|kind| matches!(kind, Some(Sheet::Connection | Sheet::Map | Sheet::Hub)))
+        {
+            self.ui.restore_shell_focus = true;
+        }
         if self.ui.sheet == Some(Sheet::Map) {
             self.ui.map.finish_drag();
         }
         if self.ui.sheet == Some(Sheet::Connection) {
             self.ui.connection = None;
-            self.ui.restore_shell_focus = true;
         }
         if self.ui.sheet == Some(Sheet::SharePrompt) {
             self.ui.models.pending = None;
@@ -651,7 +665,7 @@ impl ForgeShell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
-                    if matches!(edge, Edge::Split(_)) && e.click_count == 2 {
+                    if matches!(edge, Edge::Split(_) | Edge::Terminal(_)) && e.click_count == 2 {
                         s.persist_resize(edge, 0.5, cx);
                         return;
                     }
@@ -786,6 +800,11 @@ impl ForgeShell {
                 core.adjust_bottom_dock_height(value - old)
             }
             Edge::Split(_) => core.set_split_ratio(value),
+            Edge::Terminal(_) => {
+                // Like the PTYs, this split only lives for the current window.
+                self.ui.terminal_ratio = Some(value);
+                Ok(())
+            }
         };
         if let Err(e) = result {
             core.push_notification(NotificationLevel::Error, e.to_string(), None);
@@ -832,6 +851,7 @@ impl Render for ForgeShell {
                 Edge::Right => l.right_dock_width_px = d.current,
                 Edge::Bottom => l.bottom_dock_height_px = d.current,
                 Edge::Split(_) => l.split_ratio = d.current,
+                Edge::Terminal(_) => {}
             }
         }
         let editor = l.active_environment == View::Editor && self.ui.browser.is_none();
@@ -963,6 +983,7 @@ impl Render for ForgeShell {
                         Edge::Right => (d.value - diff).clamp(270., 520.),
                         Edge::Bottom => (d.value - diff).clamp(120., 420.),
                         Edge::Split(area) => area.ratio(d.value + diff / area.0),
+                        Edge::Terminal(area) => area.terminal_ratio(d.value + diff / area.0),
                     };
                     cx.notify()
                 }

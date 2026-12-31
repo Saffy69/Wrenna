@@ -3,14 +3,24 @@
 mod view;
 use super::*;
 use gpui::{AppContext, Entity};
-use gpui_component::input::InputState;
+use gpui_component::input::{InputEvent, InputState};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    path::Path,
+    rc::Rc,
+};
 use uuid::Uuid;
 
 const MAX_NODES: usize = 240;
+const IMPORT_LIMIT: usize = 60;
+const MAX_LINKS: usize = 1000;
 const NODE_W: f32 = 175.;
 const NODE_H: f32 = 75.;
+const OVERVIEW_ZOOM: f32 = 0.45;
 const KINDS: [&str; 5] = ["Component", "Function", "Variable", "State", "Workflow"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,8 +28,22 @@ struct Source {
     path: PathBuf,
     line: u32,
     column: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<SourceKey>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+enum SourceKey {
+    File,
+    Symbol {
+        parent: Uuid,
+        name: String,
+        category: String,
+        occurrence: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Node {
     id: Uuid,
     kind: usize,
@@ -28,11 +52,21 @@ struct Node {
     x: f32,
     y: f32,
     source: Option<Source>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    edited: bool,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+type Link = (Uuid, Uuid);
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Graph {
     nodes: Vec<Node>,
-    links: Vec<(Uuid, Uuid)>,
+    links: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden_links: Vec<Link>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn validate(label: &str, value: &str, kind: usize) -> Result<(), String> {
@@ -49,6 +83,29 @@ fn validate(label: &str, value: &str, kind: usize) -> Result<(), String> {
 impl Graph {
     fn node(&self, id: Uuid) -> Option<&Node> {
         self.nodes.iter().find(|node| node.id == id)
+    }
+    fn neighbor(&self, selection: Option<Uuid>, direction: &str) -> Option<Uuid> {
+        let Some(current) = selection.and_then(|id| self.node(id)) else {
+            return self.nodes.first().map(|node| node.id);
+        };
+        // Prefer cards aligned with this row or column, while still letting
+        // arrows reach branches on a staggered or hand-positioned diagram.
+        self.nodes
+            .iter()
+            .filter_map(|node| {
+                let dx = node.x - current.x;
+                let dy = node.y - current.y;
+                let (along, across) = match direction {
+                    "left" => (-dx, dy),
+                    "right" => (dx, dy),
+                    "up" => (-dy, dx),
+                    "down" => (dy, dx),
+                    _ => return None,
+                };
+                (along > 0.).then_some((node.id, along + 2. * across.abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
     }
     fn add(
         &mut self,
@@ -82,6 +139,7 @@ impl Graph {
             x,
             y,
             source,
+            edited: false,
         });
         Ok(id)
     }
@@ -89,20 +147,53 @@ impl Graph {
         if from == to || self.node(from).is_none() || self.node(to).is_none() {
             return Err("Choose a different destination node.".into());
         }
-        if let Some(i) = self.links.iter().position(|e| *e == (from, to)) {
+        let link = (from, to);
+        let from_source = self.source_link(to) == Some(link);
+        if let Some(i) = self.links.iter().position(|e| *e == link) {
             self.links.remove(i);
-        } else if self.links.len() < 1000 {
-            self.links.push((from, to));
-        } else {
+        } else if let Some(i) = self.hidden_links.iter().position(|e| *e == link) {
+            self.hidden_links.remove(i);
+            return Ok(());
+        } else if self.links.len() < MAX_LINKS && !from_source {
+            self.links.push(link);
+            return Ok(());
+        } else if !from_source {
             return Err("Map has reached its connection limit.".into());
         }
+        if from_source && self.hidden_links.len() < MAX_NODES {
+            self.hidden_links.push(link);
+        }
         Ok(())
+    }
+
+    fn source_link(&self, id: Uuid) -> Option<Link> {
+        let source = self.node(id)?.source.as_ref()?;
+        if let Some(SourceKey::Symbol { parent, .. }) = source.key.as_ref()
+            && *parent != id
+            && self
+                .node(*parent)
+                .and_then(|n| n.source.as_ref())
+                .is_some_and(|p| p.path == source.path)
+        {
+            Some((*parent, id))
+        } else {
+            None
+        }
+    }
+
+    fn links(&self) -> impl Iterator<Item = Link> + '_ {
+        self.links
+            .iter()
+            .copied()
+            .chain(self.nodes.iter().filter_map(|n| {
+                let link = self.source_link(n.id)?;
+                (!self.links.contains(&link) && !self.hidden_links.contains(&link)).then_some(link)
+            }))
     }
     // Position each tree in layers. A node with multiple incoming links
     // belongs to its first traversed parent. Cycles retain their edges and
     // each node is placed once. Imports can leave prior manual layout intact.
     fn arrange(&mut self, start: usize) {
-        use std::collections::{HashMap, HashSet};
         let mut next_y = self.nodes[..start]
             .iter()
             .map(|n| n.y + 120.)
@@ -111,7 +202,7 @@ impl Graph {
         let mut unseen: HashSet<_> = ids.iter().copied().collect();
         let mut incoming = HashSet::new();
         let mut children: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for &(a, b) in &self.links {
+        for (a, b) in self.links() {
             if unseen.contains(&a) && unseen.contains(&b) {
                 incoming.insert(b);
                 children.entry(a).or_default().push(b);
@@ -162,10 +253,205 @@ impl Graph {
     fn remove(&mut self, id: Uuid) {
         self.nodes.retain(|n| n.id != id);
         self.links.retain(|(a, b)| *a != id && *b != id);
+        self.hidden_links.retain(|(a, b)| *a != id && *b != id);
     }
+    fn refresh_file(
+        &mut self,
+        path: &Path,
+        label: String,
+        language: &str,
+        entries: &[navigation::Entry],
+    ) -> Result<(Uuid, usize, usize, bool), String> {
+        let prune = !entries.iter().any(|e| e.problem) && entries.len() <= IMPORT_LIMIT;
+        let old_len = self.nodes.len();
+        let file = self.import_file_node(path, label, language)?;
+        let file_added = self.nodes.len() > old_len;
+        let mut matches = HashSet::new();
+        let mut counts = HashMap::new();
+        let mut stack = vec![(file, usize::MAX)];
+        let mut pending = Vec::new();
+
+        for item in entries.iter().filter(|e| !e.problem).take(IMPORT_LIMIT) {
+            let navigation::Destination::Code(pos) = item.target else {
+                continue;
+            };
+            while stack.len() > 1
+                && stack
+                    .last()
+                    .is_some_and(|(_, end)| *end <= item.source_range.start)
+            {
+                stack.pop();
+            }
+            let parent = stack.last().unwrap().0;
+            let category = item.category;
+            let kind = match category {
+                "Variable" | "Constant" | "Property" => 2,
+                "Function" | "Method" => 1,
+                _ => 0,
+            };
+            let occurrence = counts
+                .entry((parent, item.label.as_str(), category))
+                .or_insert(0);
+            let key = SourceKey::Symbol {
+                parent,
+                name: item.label.clone(),
+                category: category.into(),
+                occurrence: *occurrence,
+            };
+            *occurrence += 1;
+            let source = Source {
+                path: path.to_owned(),
+                line: pos.line,
+                column: pos.character,
+                key: Some(key),
+            };
+            let label: String = item
+                .label
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .scan(0, |bytes, c| {
+                    *bytes += c.len_utf8();
+                    (*bytes <= 160).then_some(c)
+                })
+                .collect();
+            let label = if label.is_empty() {
+                category.into()
+            } else {
+                label
+            };
+            let existing = self.nodes.iter().position(|n| {
+                n.source
+                    .as_ref()
+                    .is_some_and(|old| old.path == path && old.key == source.key)
+                    && !matches.contains(&n.id)
+            });
+            let legacy = existing
+                .is_none()
+                .then(|| {
+                    // Old maps lacked provenance. Adopt only uniquely identifiable nodes and
+                    // leave their connections in the manual list.
+                    let legacy_label: String = label.chars().take(40).collect();
+                    let mut candidates = self.nodes.iter().enumerate().filter(|(_, n)| {
+                        !matches.contains(&n.id)
+                            && n.source.as_ref().is_some_and(|old| {
+                                old.path == path
+                                    && old.key.is_none()
+                                    && n.kind == kind
+                                    && n.label == legacy_label
+                                    && n.value
+                                        == format!(
+                                            "{category}   ·   Ln {}",
+                                            old.line.saturating_add(1)
+                                        )
+                            })
+                    });
+                    let (ix, _) = candidates.next()?;
+                    candidates.next().is_none().then_some(ix)
+                })
+                .flatten();
+            let id = if let Some(index) = existing.or(legacy) {
+                let node = &mut self.nodes[index];
+                if !node.edited {
+                    node.value = item.detail.clone();
+                }
+                node.source = Some(source);
+                node.id
+            } else {
+                let id = Uuid::new_v4();
+                pending.push(Node {
+                    id,
+                    kind,
+                    label,
+                    value: item.detail.clone(),
+                    x: 0.,
+                    y: 0.,
+                    source: Some(source),
+                    edited: false,
+                });
+                id
+            };
+            matches.insert(id);
+            stack.push((id, item.source_range.end));
+        }
+        let mut retired = 0;
+        if prune {
+            let stale: Vec<_> = self
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.source.as_ref().is_some_and(|s| {
+                        s.path == path && matches!(s.key, Some(SourceKey::Symbol { .. }))
+                    }) && !matches.contains(&n.id)
+                })
+                .map(|n| (n.id, n.edited))
+                .collect();
+            for (id, edited) in stale {
+                if edited || self.links.iter().any(|&(a, b)| a == id || b == id) {
+                    if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id) {
+                        node.source = None;
+                    }
+                } else {
+                    self.remove(id);
+                }
+                retired += 1;
+            }
+        }
+        let mut hidden = std::mem::take(&mut self.hidden_links);
+        hidden.retain(|&(a, b)| self.source_link(b) == Some((a, b)));
+        self.hidden_links = hidden;
+        let first_new = self.nodes.len();
+        let added = pending.len();
+        if first_new + added > MAX_NODES {
+            return Err(format!("A map can contain up to {MAX_NODES} nodes."));
+        }
+        self.nodes.extend(pending);
+        self.arrange(first_new - usize::from(file_added));
+        Ok((file, added, retired, !prune))
+    }
+
+    fn import_file_node(
+        &mut self,
+        path: &Path,
+        label: String,
+        language: &str,
+    ) -> Result<Uuid, String> {
+        let file = self.nodes.iter_mut().find(|n| {
+            n.source.as_ref().is_some_and(|s| {
+                s.path == path
+                    && (s.key == Some(SourceKey::File)
+                        || (s.key.is_none()
+                            && s.line == 0
+                            && s.column == 0
+                            && n.kind == 0
+                            && n.label == label))
+            })
+        });
+        if let Some(node) = file {
+            node.source.as_mut().unwrap().key = Some(SourceKey::File);
+            Ok(node.id)
+        } else {
+            self.add(
+                0,
+                label,
+                language.into(),
+                Some(Source {
+                    path: path.to_owned(),
+                    line: 0,
+                    column: 0,
+                    key: Some(SourceKey::File),
+                }),
+            )
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         let mut ids = std::collections::HashSet::new();
-        if self.nodes.len() > MAX_NODES || self.links.len() > 1000 {
+        if self.nodes.len() > MAX_NODES
+            || self.links.len() > MAX_LINKS
+            || self.hidden_links.len() > MAX_NODES
+        {
             return Err("Map exceeds the size limit.".into());
         }
         for node in &self.nodes {
@@ -189,6 +475,7 @@ impl Graph {
         if self
             .links
             .iter()
+            .chain(&self.hidden_links)
             .any(|(a, b)| a == b || !ids.contains(a) || !ids.contains(b))
         {
             return Err("Invalid connection.".into());
@@ -203,11 +490,21 @@ struct DragState {
     checkpoint: Option<Graph>,
 }
 
+#[derive(Clone, Copy)]
+struct Viewport {
+    bounds: gpui::Bounds<Pixels>,
+    scale: f32,
+}
+
 pub(super) struct ProjectMap {
     path: Option<PathBuf>,
     saved: Option<Vec<u8>>,
     graph: Graph,
     undo: Vec<Graph>,
+    redo: Vec<Graph>,
+    search: Option<Entity<InputState>>,
+    find_requested: bool,
+    focus_name: bool,
     selection: Option<Uuid>,
     linking: Option<Uuid>,
     kind: usize,
@@ -215,6 +512,7 @@ pub(super) struct ProjectMap {
     drag: Option<DragState>,
     zoom: f32,
     pan: (f32, f32),
+    viewport: Rc<Cell<Option<Viewport>>>,
     message: Option<String>,
     blocked: bool,
 }
@@ -225,6 +523,10 @@ impl Default for ProjectMap {
             saved: None,
             graph: Graph::default(),
             undo: vec![],
+            redo: vec![],
+            search: None,
+            find_requested: false,
+            focus_name: false,
             selection: None,
             linking: None,
             kind: 0,
@@ -232,6 +534,7 @@ impl Default for ProjectMap {
             drag: None,
             zoom: 1.,
             pan: (0., 0.),
+            viewport: Default::default(),
             message: None,
             blocked: false,
         }
@@ -302,11 +605,15 @@ impl ProjectMap {
         Ok(())
     }
     fn commit(&mut self, previous: Graph) -> Result<(), String> {
+        if previous == self.graph {
+            return Ok(());
+        }
         if let Err(error) = self.save() {
             self.graph = previous;
             self.message = Some(error.clone());
             return Err(error);
         }
+        self.redo.clear();
         self.undo.push(previous);
         if self.undo.len() > 16 {
             self.undo.remove(0);
@@ -320,6 +627,34 @@ impl ProjectMap {
         if let Some(node) = id.and_then(|id| self.graph.node(id)) {
             self.kind = node.kind;
         }
+    }
+    fn new_node(&mut self) {
+        self.select(None);
+        self.focus_name = true;
+    }
+    fn toggle_link(&mut self) {
+        self.linking = if self.linking.is_some() {
+            None
+        } else {
+            self.selection
+        };
+    }
+    fn connect(&mut self, from: Uuid, to: Uuid) {
+        let previous = self.graph.clone();
+        self.linking = None;
+        match self.graph.link(from, to) {
+            Ok(()) => {
+                let _ = self.commit(previous);
+            }
+            Err(error) => self.message = Some(error),
+        }
+    }
+    fn browse(&mut self, id: Uuid) {
+        let linking = self.linking;
+        self.select(Some(id));
+        self.linking = linking;
+        self.zoom = self.zoom.max(0.85);
+        self.reveal_selection();
     }
     fn edit(&mut self, cx: &App) -> Result<(), String> {
         if self.fields.len() != 2 {
@@ -338,12 +673,14 @@ impl ProjectMap {
             node.kind = self.kind;
             node.label = label;
             node.value = value;
+            node.edited = true;
             node.id
         } else {
             self.graph.add(self.kind, label, value, None)?
         };
         self.commit(previous)?;
         self.select(Some(id));
+        self.reveal_selection();
         Ok(())
     }
     fn delete(&mut self) {
@@ -356,14 +693,65 @@ impl ProjectMap {
         }
     }
     fn undo(&mut self) {
-        if let Some(previous) = self.undo.pop() {
-            let current = std::mem::replace(&mut self.graph, previous);
-            if let Err(error) = self.save() {
-                self.message = Some(error);
-                self.graph = current;
+        self.restore(false);
+    }
+    fn redo(&mut self) {
+        self.restore(true);
+    }
+    fn restore(&mut self, forward: bool) {
+        self.finish_drag();
+        let from = if forward {
+            &mut self.redo
+        } else {
+            &mut self.undo
+        };
+        let Some(target) = from.pop() else { return };
+        let current = std::mem::replace(&mut self.graph, target);
+        if let Err(error) = self.save() {
+            self.message = Some(error);
+            let target = std::mem::replace(&mut self.graph, current);
+            if forward {
+                self.redo.push(target);
+            } else {
+                self.undo.push(target);
             }
-            self.select(None);
+            return;
         }
+        self.select(None);
+        if forward {
+            self.undo.push(current);
+        } else {
+            self.redo.push(current);
+        }
+    }
+    fn matches(&self, needle: &str) -> Vec<Uuid> {
+        let needle = needle.trim().to_lowercase();
+        self.graph
+            .nodes
+            .iter()
+            .filter(|node| {
+                needle.is_empty()
+                    || [node.label.as_str(), &node.value, KINDS[node.kind]]
+                        .iter()
+                        .any(|text| text.to_lowercase().contains(&needle))
+            })
+            .map(|node| node.id)
+            .collect()
+    }
+    fn find_next(&mut self, backwards: bool, cx: &App) {
+        let Some(input) = &self.search else { return };
+        let matches = self.matches(&input.read(cx).text().to_string());
+        if matches.is_empty() {
+            return;
+        }
+        let index = matches.iter().position(|&id| Some(id) == self.selection);
+        let n = matches.len();
+        let next = if backwards {
+            (index.unwrap_or(0) + n - 1) % n
+        } else {
+            index.map_or(0, |i| (i + 1) % n)
+        };
+        self.browse(matches[next]);
     }
     pub(super) fn finish_drag(&mut self) {
         if let Some(drag) = self.drag.take()
@@ -385,9 +773,11 @@ impl ProjectMap {
             x1 = x1.max(n.x + NODE_W);
             y1 = y1.max(n.y + NODE_H);
         }
+        // A wide tree can have sixty leaves from a single import. At very
+        // small scales the canvas uses colored overview cards instead of text.
         self.zoom = ((width - 48.) / (x1 - x0))
             .min((height - 48.) / (y1 - y0))
-            .clamp(0.25, 1.25);
+            .clamp(0.0001, 1.25);
         self.pan = (
             ((width - (x1 - x0) * self.zoom) / 2.).max(24.) - x0 * self.zoom,
             ((height - (y1 - y0) * self.zoom) / 2.).max(24.) - y0 * self.zoom,
@@ -418,6 +808,37 @@ impl ForgeShell {
     }
     pub(super) fn prepare_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let map = &mut self.ui.map;
+        if map.viewport.get().is_none() && !map.graph.nodes.is_empty() {
+            // Wait for the actual canvas bounds, including wrapped controls.
+            let viewport = map.viewport.clone();
+            cx.on_next_frame(window, move |s, _, cx| {
+                let map = &mut s.ui.map;
+                if s.ui.sheet == Some(Sheet::Map)
+                    && Rc::ptr_eq(&viewport, &map.viewport)
+                    && let Some((width, height)) = map.viewport_size()
+                {
+                    map.fit(width, height);
+                    cx.notify();
+                }
+            });
+        }
+        if std::mem::take(&mut map.find_requested) {
+            let input = map.search.get_or_insert_with(|| {
+                let field = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("Find a node, value or type")
+                        .validate(|v, _| v.len() <= 240 && !v.chars().any(char::is_control))
+                });
+                cx.subscribe(&field, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                field
+            });
+            input.update(cx, |v, cx| v.focus(window, cx));
+        }
         if !map.fields.is_empty() {
             return;
         }
@@ -433,6 +854,16 @@ impl ForgeShell {
                     .validate(|v, _| v.len() <= 240 && !v.chars().any(char::is_control))
             }));
         }
+        if std::mem::take(&mut map.focus_name) {
+            map.fields[0].update(cx, |v, cx| v.focus(window, cx));
+        }
+    }
+    fn go_to_map_source(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Some(source) = self.ui.map.graph.node(id).and_then(|n| n.source.as_ref()) {
+            self.workspace.select(&source.path, false);
+            self.ui.jump = Some((source.line, source.column));
+            self.run_command("env.editor", cx);
+        }
     }
     pub(super) fn map_key(
         &mut self,
@@ -441,25 +872,70 @@ impl ForgeShell {
         cx: &mut Context<Self>,
     ) -> bool {
         let map = &mut self.ui.map;
+        let command = key.modifiers.control || key.modifiers.platform;
+        let plain = !command && !key.modifiers.alt;
+        let searching = map
+            .search
+            .as_ref()
+            .is_some_and(|f| f.read(cx).focus_handle(cx).is_focused(window));
         let input = map
             .fields
             .iter()
             .position(|field| field.read(cx).focus_handle(cx).is_focused(window));
         match key.key.as_str() {
+            "f" if command => map.find_requested = true,
+            "escape" if map.search.is_some() => {
+                map.search = None;
+                self.focus_handle.focus(window, cx);
+            }
+            "enter" if searching => map.find_next(key.modifiers.shift, cx),
+            _ if searching && key.key != "tab" => return false,
             "escape" if map.linking.is_some() => map.linking = None,
             "escape" => self.open(None),
             "enter" if input.is_some() => {
                 if let Err(msg) = map.edit(cx) {
                     map.message = Some(msg);
+                } else {
+                    self.focus_handle.focus(window, cx);
                 }
             }
-            "tab" if !map.fields.is_empty() => {
-                map.fields[usize::from(input == Some(0))].update(cx, |v, cx| v.focus(window, cx))
+            "tab" if plain && !map.fields.is_empty() => {
+                let len = map.fields.len() + 1;
+                let step = if key.modifiers.shift { len - 1 } else { 1 };
+                let next = (input.unwrap_or(len - 1) + step) % len;
+                if let Some(field) = map.fields.get(next) {
+                    field.update(cx, |v, cx| v.focus(window, cx));
+                } else {
+                    self.focus_handle.focus(window, cx);
+                }
             }
-            "delete" if input.is_none() => map.delete(),
-            "z" if input.is_none() && (key.modifiers.control || key.modifiers.platform) => {
-                map.undo()
+            _ if input.is_some() => return false,
+            "left" | "right" | "up" | "down" if plain => {
+                if let Some(id) = map.graph.neighbor(map.selection, &key.key) {
+                    map.browse(id);
+                }
             }
+            "enter" if plain => {
+                if let (Some(from), Some(to)) = (map.linking, map.selection) {
+                    map.connect(from, to);
+                } else if let Some(id) = map.selection
+                    && map.graph.node(id).is_some_and(|n| n.source.is_some())
+                {
+                    self.go_to_map_source(id, cx);
+                } else if let Some(field) = map.fields.first() {
+                    field.update(cx, |v, cx| v.focus(window, cx));
+                }
+            }
+            "n" if command => map.new_node(),
+            "l" if command => map.toggle_link(),
+            "0" if command => {
+                if let Some((width, height)) = map.viewport_size() {
+                    map.fit(width, height);
+                }
+            }
+            "delete" if plain => map.delete(),
+            "z" if command => map.restore(key.modifiers.shift),
+            "y" if command => map.redo(),
             _ => return false,
         }
         true
@@ -499,113 +975,143 @@ impl ForgeShell {
         Ok(format!("Added {label} to the project map."))
     }
 
-    fn import_outline(&mut self) -> Result<(), String> {
+    fn import_outline(&mut self) -> Result<bool, String> {
         let tab = self
             .workspace
             .current()
             .filter(|tab| !tab.scratch && tab.state.is_some())
             .ok_or("Open a saved text file in the editor first.")?;
-        if self.ui.outline.pending || self.ui.outline.dirty {
+        let outline = &self.ui.outline;
+        if !outline.matches(tab.state.as_ref().unwrap()) {
             return Err("Wait for symbol analysis.".into());
+        }
+        if let Some(error) = &outline.message {
+            return Err(error.clone());
         }
         let map = &mut self.ui.map;
         let mut graph = map.graph.clone();
-        let existing = graph
-            .nodes
-            .iter()
-            .find(|n| {
-                n.source.as_ref().is_some_and(|s| {
-                    s.path == tab.path && n.kind == 0 && s.line == 0 && n.label == tab.name()
-                })
-            })
-            .map(|n| n.id);
-        let file = match existing {
-            Some(id) => id,
-            None => graph.add(
-                0,
-                tab.name(),
-                tab.language().into(),
-                Some(Source {
-                    path: tab.path.clone(),
-                    line: 0,
-                    column: 0,
-                }),
-            )?,
-        };
-        let mut stack = vec![(file, usize::MAX)];
-        let mut count = 0;
-        for item in self
-            .ui
-            .outline
-            .entries
-            .iter()
-            .filter(|e| !e.problem)
-            .take(60)
-        {
-            let navigation::Destination::Code(pos) = item.target else {
-                continue;
-            };
-            let source = Source {
-                path: tab.path.clone(),
-                line: pos.line,
-                column: pos.character,
-            };
-            let kind = match item.detail.split_whitespace().next() {
-                Some("Variable" | "Constant" | "Property") => 2,
-                Some("Function" | "Method") => 1,
-                _ => 0,
-            };
-            while stack.len() > 1
-                && stack
-                    .last()
-                    .is_some_and(|(_, end)| *end <= item.source_range.start)
-            {
-                stack.pop();
-            }
-            let parent = stack.last().unwrap().0;
-            let node = graph
-                .nodes
-                .iter()
-                .find(|n| n.id != file && n.source.as_ref() == Some(&source))
-                .map(|n| n.id);
-            let id = match node {
-                Some(id) => id,
-                None => {
-                    count += 1;
-                    graph.add(
-                        kind,
-                        item.label
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                            .chars()
-                            .take(40)
-                            .collect(),
-                        item.detail.clone(),
-                        Some(source),
-                    )?
-                }
-            };
-            if !graph.links.contains(&(parent, id)) && parent != id {
-                graph.link(parent, id)?;
-            }
-            stack.push((id, item.source_range.end));
+        let was_empty = graph.nodes.is_empty();
+        let (file, added, retired, partial) =
+            graph.refresh_file(&tab.path, tab.name(), tab.language(), &outline.entries)?;
+        if graph != map.graph {
+            let before = std::mem::replace(&mut map.graph, graph);
+            map.commit(before)?;
         }
-        graph.arrange(map.graph.nodes.len());
-        let before = std::mem::replace(&mut map.graph, graph);
-        map.commit(before)?;
         map.select(Some(file));
         map.message = Some(format!(
-            "Added {count} symbols from {} · first 60 per file",
-            tab.name()
+            "{} · {} added · {} retired{}",
+            tab.name(),
+            added,
+            retired,
+            if partial {
+                " · Unmatched nodes kept due to syntax errors or the 60-symbol limit"
+            } else {
+                ""
+            },
         ));
-        Ok(())
+        Ok(was_empty)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_component::input::Rope;
+    use std::sync::atomic::AtomicBool;
+
+    fn refresh(graph: &mut Graph, source: &str) -> (Uuid, usize, usize, bool) {
+        let (entries, _) =
+            navigation::symbols("Rust", &Rope::from(source), &AtomicBool::default()).unwrap();
+        graph
+            .refresh_file(Path::new("src/lib.rs"), "lib.rs".into(), "Rust", &entries)
+            .unwrap()
+    }
+
+    #[test]
+    fn refresh_moves_source_positions_and_preserves_layout_notes_and_manual_links() {
+        let mut graph = Graph::default();
+        let (file, added, _, _) = refresh(&mut graph, "fn one() {}\nfn two() {}\nfn three() {}");
+        assert_eq!(added, 3);
+        let one = graph.nodes[1].id;
+        let two = graph.nodes[2].id;
+        let three = graph.nodes[3].id;
+        let manual = graph.add(4, "Workflow".into(), "".into(), None).unwrap();
+        graph.link(manual, two).unwrap();
+        graph.link(file, one).unwrap();
+        graph.nodes[1].x = 837.;
+        graph.nodes[1].value = "My note".into();
+        graph.nodes[1].edited = true;
+        assert_eq!(refresh(&mut graph, "\n\nfn one() {}"), (file, 0, 2, false));
+        assert_eq!(graph.node(one).unwrap().source.as_ref().unwrap().line, 2);
+        assert_eq!(graph.node(one).unwrap().value, "My note");
+        assert_eq!(graph.node(one).unwrap().x, 837.);
+        assert!(graph.node(two).unwrap().source.is_none());
+        assert!(graph.node(three).is_none());
+        assert_eq!(graph.links().collect::<Vec<_>>(), [(manual, two)]);
+        let state = serde_json::to_vec(&graph).unwrap();
+        assert_eq!(refresh(&mut graph, "\n\nfn one() {}"), (file, 0, 0, false));
+        assert_eq!(serde_json::to_vec(&graph).unwrap(), state);
+        graph.validate().unwrap();
+    }
+
+    #[test]
+    fn same_named_methods_have_distinct_parent_identities() {
+        let mut graph = Graph::default();
+        refresh(
+            &mut graph,
+            "impl One { fn run() {} }\nimpl Two { fn run() {} }",
+        );
+        let one = graph.nodes[2].id;
+        let two = graph.nodes[4].id;
+        let (_, added, _, _) = refresh(
+            &mut graph,
+            "\nimpl Two { fn run() {} }\n\nimpl One { fn run() {} }",
+        );
+        assert_eq!(added, 0);
+        assert_eq!(graph.node(one).unwrap().source.as_ref().unwrap().line, 3);
+        assert_eq!(graph.node(two).unwrap().source.as_ref().unwrap().line, 1);
+        assert_eq!(graph.links().count(), 4);
+    }
+
+    #[test]
+    fn a_partial_parse_keeps_previous_nodes_and_old_maps_remain_readable() {
+        let mut graph = Graph::default();
+        let (file, _, _, _) = refresh(&mut graph, "fn still_here() {}");
+        let old = graph.nodes[1].id;
+        assert!(refresh(&mut graph, "fn broken( {").3);
+        assert!(graph.node(old).is_some());
+        let mut legacy = serde_json::to_value(&graph).unwrap();
+        for node in legacy["nodes"].as_array_mut().unwrap() {
+            if let Some(source) = node["source"].as_object_mut() {
+                source.remove("key");
+            }
+        }
+        let mut legacy: Graph = serde_json::from_value(legacy).unwrap();
+        assert_eq!(refresh(&mut legacy, "\nfn still_here() {}").0, file);
+        assert_eq!(legacy.node(old).unwrap().source.as_ref().unwrap().line, 1);
+        legacy.validate().unwrap();
+    }
+
+    #[test]
+    fn refreshing_legacy_symbols_leaves_user_notes_untouched() {
+        let mut graph = Graph::default();
+        refresh(&mut graph, "fn send() {}\nfn receive() {}");
+        let send = graph.nodes[1].id;
+        let receive = graph.nodes[2].id;
+        for node in &mut graph.nodes {
+            node.source.as_mut().unwrap().key = None;
+        }
+        graph.nodes[1].value = "Function awaiting review".into();
+        refresh(&mut graph, "\nfn send() {}\nfn receive() {}");
+        refresh(&mut graph, "\n\nfn send() {}\nfn receive() {}");
+        let note = graph.node(send).unwrap();
+        assert_eq!(note.value, "Function awaiting review");
+        assert_eq!(note.source.as_ref().unwrap().key, None);
+        let matched = graph.node(receive).unwrap();
+        assert_eq!(matched.source.as_ref().unwrap().line, 3);
+        assert_eq!(matched.value, "Function   ·   Ln 4");
+    }
+
     #[test]
     fn layout_preserves_manual_nodes_and_handles_cycles_and_shared_children() {
         let mut graph = Graph::default();
@@ -632,6 +1138,52 @@ mod tests {
         graph.validate().unwrap();
     }
     #[test]
+    fn canvas_navigation_prefers_aligned_nodes_and_keeps_the_link_source() {
+        let mut map = ProjectMap::default();
+        let ids = (0..6)
+            .map(|i| {
+                map.graph
+                    .add(0, format!("node {i}"), String::new(), None)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(map.graph.neighbor(None, "left"), Some(ids[0]));
+        assert_eq!(map.graph.neighbor(Some(ids[0]), "left"), None);
+        assert_eq!(map.graph.neighbor(Some(ids[0]), "down"), Some(ids[4]));
+        assert_eq!(map.graph.neighbor(Some(ids[5]), "up"), Some(ids[1]));
+        assert_eq!(map.graph.neighbor(Some(ids[1]), "right"), Some(ids[2]));
+        map.select(Some(ids[0]));
+        map.toggle_link();
+        map.browse(ids[4]);
+        assert_eq!(map.selection, Some(ids[4]));
+        assert_eq!(map.linking, Some(ids[0]));
+        map.toggle_link();
+        assert!(map.linking.is_none());
+    }
+
+    #[test]
+    fn fit_frames_every_card_even_with_sixty_imported_symbols() {
+        let mut map = ProjectMap::default();
+        let source = (0..IMPORT_LIMIT)
+            .map(|i| format!("fn f_{i}() {{}}\n"))
+            .collect::<String>();
+        assert_eq!(refresh(&mut map.graph, &source).1, IMPORT_LIMIT);
+        map.fit(680., 320.);
+        assert!(map.zoom < OVERVIEW_ZOOM);
+        for node in &map.graph.nodes {
+            let left = map.pan.0 + node.x * map.zoom;
+            let top = map.pan.1 + node.y * map.zoom;
+            assert!(left >= 23.9 && top >= 23.9);
+            assert!(left + NODE_W * map.zoom <= 656.1);
+            assert!(top + NODE_H * map.zoom <= 296.1);
+        }
+        let last = map.graph.nodes.last().unwrap().id;
+        map.browse(last);
+        assert!(map.zoom >= OVERVIEW_ZOOM);
+        assert_eq!(map.selection, Some(last));
+    }
+
+    #[test]
     fn map_round_trip_toggle_delete_undo_and_concurrent_change() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("maps/one.json");
@@ -653,8 +1205,17 @@ mod tests {
         assert!(map.graph.links.is_empty());
         assert!(stale.save().is_err());
         map.undo();
-        assert_eq!(ProjectMap::load(path).graph.links, [(one, two)]);
+        assert_eq!(ProjectMap::load(path.clone()).graph.links, [(one, two)]);
+        assert_eq!(map.matches(" LOAD "), [one]);
+        assert_eq!(map.matches("State"), [two]);
+        assert_eq!(map.matches("False"), [two]);
+        map.redo();
+        assert_eq!(ProjectMap::load(path).graph.nodes.len(), 1);
+        map.undo();
+        let previous = map.graph.clone();
         map.graph.link(one, two).unwrap();
+        map.commit(previous).unwrap();
+        assert!(map.redo.is_empty());
         assert!(map.graph.links.is_empty());
         assert!(map.graph.link(one, one).is_err());
     }

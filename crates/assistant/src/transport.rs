@@ -4,7 +4,6 @@ use crate::{
     protocol, valid_model,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Protocol {
@@ -12,6 +11,16 @@ pub enum Protocol {
     OpenAi,
     Anthropic,
 }
+/// A provider family fixes authentication and discovery. Its relative
+/// endpoint identifies the message format, including versioned gateway
+/// routes such as /v1/responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Api {
+    ChatCompletions,
+    Responses,
+    Messages,
+}
+
 impl Protocol {
     pub fn path(self) -> &'static str {
         match self {
@@ -184,6 +193,16 @@ impl Provider {
         self.base.as_str().trim_end_matches('/')
     }
 
+    fn api(&self) -> Api {
+        match self.protocol {
+            Protocol::Anthropic => Api::Messages,
+            Protocol::OpenAi if self.endpoint.rsplit('/').next() == Some("responses") => {
+                Api::Responses
+            }
+            Protocol::OpenAi => Api::ChatCompletions,
+        }
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
@@ -266,7 +285,7 @@ impl Provider {
             }
             bytes.extend_from_slice(&chunk);
         }
-        agent::parse(self.protocol, &bytes, allowed)
+        agent::parse(self.api(), &bytes, allowed)
     }
 
     pub async fn step(&self, run: &Run, allowed: &[Access]) -> Result<Step> {
@@ -275,8 +294,11 @@ impl Provider {
         } else {
             allowed
         };
-        self.json_reply(run.body(self.protocol, allowed)?, allowed)
-            .await
+        let step = self
+            .json_reply(run.body(self.api(), allowed)?, allowed)
+            .await?;
+        run.validate_step(&step)?;
+        Ok(step)
     }
 
     /// Dropping this future closes the transport, with no detached retry.
@@ -287,32 +309,7 @@ impl Provider {
         request: &Request,
         mut on_text: impl FnMut(&str),
     ) -> Result<Completion> {
-        let body = request.body()?;
-        if self.protocol == Protocol::Anthropic {
-            let initial: Value = serde_json::from_slice(&body).map_err(|_| Error::Response)?;
-            let mut messages = initial["messages"]
-                .as_array()
-                .cloned()
-                .ok_or(Error::Response)?;
-            let system = messages.remove(0)["content"]
-                .as_str()
-                .ok_or(Error::Response)?
-                .to_owned();
-            let request_body = agent::message_body(self.protocol, &request.model, system, messages);
-            let Step::Done(text) = self
-                .json_reply(
-                    serde_json::to_vec(&request_body).map_err(|_| Error::Response)?,
-                    &[],
-                )
-                .await?
-            else {
-                return Err(Error::Response);
-            };
-            if !request.suggest_edit {
-                on_text(&text);
-            }
-            return request.finish(text);
-        }
+        let body = request.body(self.api())?;
         let response = self
             .request(reqwest::Method::POST, &self.endpoint)?
             .header(CONTENT_TYPE, "application/json")
@@ -322,7 +319,7 @@ impl Provider {
             .await
             .map_err(transport_error)?;
         let mut response = response_status(response)?;
-        let mut decoder = protocol::Decoder::default();
+        let mut decoder = protocol::Decoder::new(self.api());
         let mut emit = |text: &str| {
             if !request.suggest_edit {
                 on_text(text);

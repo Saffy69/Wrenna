@@ -322,7 +322,9 @@ impl ForgeShell {
     }
     pub(super) fn block_switch(&mut self) -> bool {
         if self.project.writing_git() {
-            self.file_error("Wait for the Git operation to finish before switching projects.");
+            self.file_error(
+                "Wait for the current project change to finish before switching projects.",
+            );
             return true;
         }
         if self.workspace.tabs.iter().any(|t| t.dirty) {
@@ -333,7 +335,7 @@ impl ForgeShell {
     }
     pub fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.project.writing_git() {
-            self.file_error("Wait for the Git operation to finish before quitting.");
+            self.file_error("Wait for the current project change to finish before quitting.");
             cx.notify();
             return false;
         }
@@ -437,7 +439,7 @@ impl ForgeShell {
 
     pub(super) fn save_file(&mut self, new: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.project.writing_git() {
-            let message = "Wait for Git to finish before saving this file.";
+            let message = "Wait for the current project change to finish before saving this file.";
             if new.is_some() {
                 self.ui.project_path_error = Some(message.into());
             } else {
@@ -505,6 +507,7 @@ impl ForgeShell {
         tab.saved = Some(snapshot);
         tab.endings = tab.endings.after_save(&text);
         tab.body = text;
+        self.workspace.symbols.invalidate();
         if root.is_some() {
             tab.scratch = false;
             let old_language = tab.language();

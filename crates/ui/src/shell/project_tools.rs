@@ -9,7 +9,7 @@ use std::{
 };
 
 mod agent;
-pub(super) use agent::git_tool;
+pub(super) use agent::{GitReview, git_tool};
 mod history;
 mod repository;
 mod source_control;
@@ -67,6 +67,9 @@ pub(super) struct ProjectTools {
     diff_path: String,
     diff_id: usize,
     source: source_control::SourceControl,
+    // A cancelled agent can still be finishing an approved atomic save
+    // or local Git operation. The worker, not the chat, owns the lifetime.
+    agent_write: std::sync::Weak<()>,
     changes_scroll: gpui::UniformListScrollHandle,
 }
 
@@ -429,7 +432,9 @@ impl ForgeShell {
             return;
         };
         if self.project.writing_git() {
-            self.file_error("Wait for Git to finish before running a command.");
+            self.file_error(
+                "Wait for the current project change to finish before running a command.",
+            );
             return;
         }
         if self.project.running.is_some() {

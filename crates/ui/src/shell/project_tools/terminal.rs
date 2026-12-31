@@ -1,7 +1,9 @@
 //! Interactive PTYs are independent of one-shot tasks. A provider can never
 //! type into the user's active shell or observe its screen.
 mod keys;
+mod pointer;
 mod process;
+mod search;
 mod view;
 
 use super::*;
@@ -9,7 +11,7 @@ use gpui::{AppContext, Entity, Keystroke};
 use gpui_component::input::{InputEvent, InputState};
 use portable_pty::PtySize;
 use process::{Input, Output};
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::TrySendError;
 
 const MAX_TABS: usize = 8;
 const SCROLLBACK: usize = 2000;
@@ -47,26 +49,36 @@ struct Tab {
     id: uuid::Uuid,
     title: String,
     parser: vt100::Parser<Replies>,
-    sender: SyncSender<Input>,
+    sender: Input,
     status: Option<String>,
     selection: Option<(Pos, Pos)>,
-    matches: Vec<usize>,
+    mouse_pressed: bool,
+    last_motion: Option<Pos>,
+    wheel_fraction: f32,
+    query: String,
+    search_dirty: bool,
+    matches: Vec<search::Hit>,
     found: usize,
 }
 
 impl Tab {
-    fn send(&mut self, bytes: Vec<u8>) {
-        if self.status.is_none() && self.sender.try_send(Input::Keys(bytes)).is_err() {
-            self.status = Some("Terminal input unavailable".into());
+    fn send(&self, bytes: Vec<u8>) -> Result<(), &'static str> {
+        if self.status.is_some() {
+            return Err("This shell has exited");
         }
+        self.sender.send(bytes).map_err(|error| match error {
+            TrySendError::Full(_) => "Terminal input is busy. Try again in a moment.",
+            TrySendError::Disconnected(_) => "This shell is no longer accepting input",
+        })
     }
     fn process(&mut self, event: Output) {
         match event {
             Output::Data(chunk) => {
                 self.parser.process(&chunk);
+                self.search_dirty = !self.query.is_empty();
                 let replies = std::mem::take(&mut self.parser.callbacks_mut().0);
                 if !replies.is_empty() {
-                    self.send(replies);
+                    let _ = self.send(replies);
                 }
             }
             Output::Exit(status) => self.status = Some(format!("Exit {status}")),
@@ -80,22 +92,56 @@ impl Tab {
             self.selection = None;
         }
     }
+    fn mouse(&self, action: pointer::Action, pos: Pos) -> bool {
+        if self.status.is_none()
+            && let Some(bytes) = pointer::report(self.parser.screen(), action, pos)
+        {
+            let _ = self.send(bytes);
+            return true;
+        }
+        false
+    }
+    fn release(&mut self, pos: Pos) {
+        if std::mem::take(&mut self.mouse_pressed) {
+            self.mouse(pointer::Action::Release, pos);
+        }
+        self.last_motion = None;
+    }
+    fn wheel(&mut self, delta: f32, pos: Pos, local: bool) {
+        // High-resolution trackpads often deliver a fraction of one row.
+        // Rounding each event up makes a short swipe fly past the target.
+        self.wheel_fraction += delta;
+        let steps = self.wheel_fraction.trunc() as isize;
+        self.wheel_fraction = self.wheel_fraction.fract();
+        if steps == 0 {
+            return;
+        }
+        let action = if steps > 0 {
+            pointer::Action::WheelUp
+        } else {
+            pointer::Action::WheelDown
+        };
+        if !local
+            && self.status.is_none()
+            && let Some(bytes) = pointer::report(self.parser.screen(), action, pos)
+        {
+            let _ = self.send(bytes.repeat(steps.unsigned_abs().min(32)));
+        } else {
+            self.scroll(steps);
+        }
+    }
     fn resize(&mut self, rows: u16, cols: u16) {
         if self.parser.screen().size() == (rows, cols) || self.status.is_some() {
             return;
         }
-        if self
-            .sender
-            .try_send(Input::Resize(PtySize {
-                rows,
-                cols,
-                ..Default::default()
-            }))
-            .is_ok()
-        {
-            self.parser.screen_mut().set_size(rows, cols);
-            self.selection = None;
-        }
+        self.sender.resize(PtySize {
+            rows,
+            cols,
+            ..Default::default()
+        });
+        self.parser.screen_mut().set_size(rows, cols);
+        self.search_dirty = !self.query.is_empty();
+        self.selection = None;
     }
     fn selected_text(&self) -> String {
         let screen = self.parser.screen();
@@ -107,64 +153,37 @@ impl Tab {
         }
         screen.contents()
     }
-    fn search(&mut self, query: &str) {
-        self.matches = find_rows(self.parser.screen_mut(), query);
+    fn search(&mut self, query: String) {
+        self.query = query;
         self.found = 0;
+        self.search_dirty = true;
         self.jump(0);
     }
     fn jump(&mut self, step: isize) {
+        if std::mem::take(&mut self.search_dirty) {
+            self.matches = search::find(self.parser.screen_mut(), &self.query);
+        }
         if self.matches.is_empty() {
+            self.selection = None;
+            self.found = 0;
             return;
         }
-        self.found = (self.found as isize + step).rem_euclid(self.matches.len() as isize) as usize;
-        let screen = self.parser.screen_mut();
-        let (rows, cols) = screen.size();
-        let distance = self.matches[self.found];
-        let offset = distance.saturating_sub(usize::from(rows) / 2);
-        screen.set_scrollback(offset);
-        let row = (rows - 1).saturating_sub(distance.saturating_sub(screen.scrollback()) as u16);
-        self.selection = Some(((row, 0), (row, cols)));
+        let count = self.matches.len().min(search::LIMIT);
+        self.found = (self.found as isize + step).rem_euclid(count as isize) as usize;
+        self.selection = Some(self.matches[self.found].reveal(self.parser.screen_mut()));
     }
-}
-
-// Return matching lines measured from the live bottom. Visit one screen at a
-// time, without allocating a second copy of the scrollback.
-fn find_rows(screen: &mut vt100::Screen, query: &str) -> Vec<usize> {
-    if query.is_empty() {
-        return vec![];
-    }
-    let needle = query.to_lowercase();
-    let saved = screen.scrollback();
-    let (rows, cols) = screen.size();
-    let mut offset = 0;
-    let mut matches = vec![];
-    loop {
-        screen.set_scrollback(offset);
-        let actual = screen.scrollback();
-        for (index, line) in screen.rows(0, cols).enumerate() {
-            let distance = actual + usize::from(rows) - 1 - index;
-            if distance >= offset && line.to_lowercase().contains(&needle) {
-                matches.push(distance);
-            }
-        }
-        if actual < offset {
-            break;
-        }
-        offset += usize::from(rows);
-    }
-    screen.set_scrollback(saved);
-    matches.sort_unstable();
-    matches
 }
 
 #[derive(Default)]
 pub(super) struct Terminals {
     tabs: Vec<Tab>,
+    tab_scroll: gpui::ScrollHandle,
     index: usize,
     split: Option<usize>,
     focus: Option<FocusHandle>,
     request_focus: bool,
     searching: bool,
+    search_pending: bool,
     search: Option<Entity<InputState>>,
     message: Option<String>,
     number: usize,
@@ -188,6 +207,7 @@ impl Terminals {
             self.split = Some(self.index);
         }
         self.index = index;
+        self.tab_scroll.scroll_to_item(index);
         self.message = None;
         self.request_focus = true;
         self.searching = false;
@@ -201,12 +221,19 @@ impl Terminals {
         self.split = None;
         self.searching = false;
         self.request_focus = !self.tabs.is_empty();
+        if self.request_focus {
+            self.tab_scroll.scroll_to_item(self.index);
+        }
         self.message = None;
     }
     fn copy(&mut self, cx: &mut App) {
         if let Some(tab) = self.current() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(tab.selected_text()));
         }
+    }
+    fn send(&mut self, bytes: Vec<u8>) {
+        let error = self.current().and_then(|tab| tab.send(bytes).err());
+        self.message = error.map(str::to_owned);
     }
     fn paste(&mut self, cx: &App) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -220,7 +247,7 @@ impl Terminals {
                     self.message = Some("This shell cannot safely paste multiple lines".into());
                     return;
                 }
-                tab.send(keys::paste(&text, bracketed));
+                self.send(keys::paste(&text, bracketed));
             }
         }
         self.request_focus = true;
@@ -228,20 +255,62 @@ impl Terminals {
 }
 
 impl ForgeShell {
+    fn terminal_width(&self) -> f32 {
+        let docks = self.ui.docks;
+        docks.available - docks.right.map_or(0., |width| width + GUTTER)
+    }
+
+    // Use the same widths for the native PTY, the VT grid and the pointer
+    // targets. Focus changes must never swap the two panes' geometry.
+    fn terminal_split(&self) -> (SplitArea, f32) {
+        let area = SplitArea((self.terminal_width() - GUTTER).max(1.));
+        let ratio = match &self.ui.drag {
+            Some(Drag {
+                edge: Edge::Terminal(_),
+                current,
+                ..
+            }) => *current,
+            _ => self.ui.terminal_ratio.unwrap_or(0.5),
+        };
+        (area, area.terminal_ratio(ratio))
+    }
+
+    fn toggle_terminal_split(&mut self, cx: &mut Context<Self>) {
+        if self.project.terminals.split.take().is_some() {
+            self.project.terminals.request_focus = true;
+        } else {
+            self.start_terminal(true, cx);
+        }
+    }
+
+    /// The terminal shortcut always targets a shell, even if a task or
+    /// source-control view last occupied the bottom dock. Ctrl J still toggles
+    /// the whole dock without starting a process.
+    pub(in crate::shell) fn toggle_shell(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.workspace.root.is_none() {
+            self.open(Some(Sheet::Projects));
+            return;
+        }
+        if self.ui.dock == Dock::Terminal && self.project.terminals.focused(window, cx) {
+            self.run_command("dock.toggle_bottom", cx);
+            return;
+        }
+        self.show_tools(Dock::Terminal, cx);
+        let t = &mut self.project.terminals;
+        if t.tabs.is_empty() {
+            self.start_terminal(false, cx);
+        } else {
+            t.select(t.index);
+        }
+    }
+
     pub(in crate::shell) fn launch_subscription(&mut self, claude: bool, cx: &mut Context<Self>) {
         let Some(root) = self.workspace.root.as_ref() else {
             self.ui.models.issue = Some("Open a project first to launch a provider CLI.".into());
             return;
         };
         let name = if claude { "claude" } else { "codex" };
-        let executable = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-        let path = std::env::var_os("PATH").and_then(|path| {
-            std::env::split_paths(&path)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(&executable))
-                .find(|p| p.is_file() && p.canonicalize().is_ok_and(|v| !v.starts_with(root)))
-        });
-        let Some(path) = path else {
+        let Some(path) = process::provider_cli(root, name) else {
             self.ui.models.issue = Some(format!(
                 "Install the official {name} CLI on your PATH to sign in."
             ));
@@ -291,6 +360,11 @@ impl ForgeShell {
             sender,
             status: None,
             selection: None,
+            mouse_pressed: false,
+            last_motion: None,
+            wheel_fraction: 0.,
+            query: String::new(),
+            search_dirty: false,
             matches: vec![],
             found: 0,
         });
@@ -345,10 +419,20 @@ impl ForgeShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let width = self.terminal_width();
+        let (area, ratio) = self.terminal_split();
         let t = &mut self.project.terminals;
         let focus = t.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if t.tabs.is_empty() && t.focused(window, cx) {
+            self.focus_handle.focus(window, cx);
+            self.ui.focus_request = Some(FocusTarget::Editor);
+        }
         if t.searching && t.search.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in scrollback"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Find in scrollback")
+                    .validate(|text, _| text.len() <= 4096)
+            });
             cx.subscribe(&input, |s, field, event: &InputEvent, cx| {
                 let t = &mut s.project.terminals;
                 if t.search.as_ref() != Some(&field) {
@@ -356,7 +440,7 @@ impl ForgeShell {
                 }
                 if let Some(tab) = t.current() {
                     match event {
-                        InputEvent::Change => tab.search(&field.read(cx).text().to_string()),
+                        InputEvent::Change => tab.search(field.read(cx).text().to_string()),
                         InputEvent::PressEnter { shift, .. } => {
                             tab.jump(if *shift { -1 } else { 1 })
                         }
@@ -369,17 +453,56 @@ impl ForgeShell {
             input.update(cx, |v, cx| v.focus(window, cx));
             t.search = Some(input);
         } else if !t.searching {
-            t.search = None;
+            if t.search.take().is_some() {
+                for tab in &mut t.tabs {
+                    tab.query.clear();
+                    tab.search_dirty = false;
+                    tab.matches.clear();
+                }
+            }
             if std::mem::take(&mut t.request_focus) && !t.tabs.is_empty() {
                 focus.focus(window, cx);
+                // Switching to the editor environment to launch a CLI also
+                // requested the editor. The terminal is the intended target.
+                self.ui.focus_request = None;
             }
         }
-        let width = self.ui.docks.available - self.ui.docks.right.unwrap_or_default();
-        let (rows, cols) = view::dimensions(u, width, h, t.split.is_some());
+        let advance = view::cell_advance(u, cx);
         for i in [Some(t.index), t.split].into_iter().flatten() {
             if let Some(tab) = t.tabs.get_mut(i) {
+                let width = match t.split {
+                    None => width,
+                    Some(other) if i == t.index.min(other) => area.0 * ratio,
+                    Some(_) => area.0 * (1. - ratio),
+                };
+                let (rows, cols) = view::dimensions(u, width, h, advance);
                 tab.resize(rows, cols);
             }
+        }
+        // Coalesce output bursts. Never rescan the entire scrollback per
+        // chunk, but keep a live query current when output pauses or exits.
+        if t.searching
+            && !t.search_pending
+            && t.tabs.get(t.index).is_some_and(|tab| tab.search_dirty)
+        {
+            t.search_pending = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let _ = this.update(cx, |s, cx| {
+                    let t = &mut s.project.terminals;
+                    t.search_pending = false;
+                    if t.searching
+                        && let Some(tab) = t.current()
+                        && tab.search_dirty
+                    {
+                        tab.jump(0);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -393,7 +516,7 @@ impl ForgeShell {
             return false;
         }
         let t = &mut self.project.terminals;
-        if !t.focused(window, cx) {
+        if t.tabs.is_empty() || !t.focused(window, cx) {
             return false;
         }
         let k = key.key.as_str();
@@ -402,6 +525,10 @@ impl ForgeShell {
             if k == "escape" {
                 t.searching = false;
                 t.request_focus = true;
+                return true;
+            }
+            if k == "c" && m.control && m.shift && !m.alt && !m.platform {
+                t.copy(cx);
                 return true;
             }
             return false;
@@ -413,14 +540,19 @@ impl ForgeShell {
             t.select((t.index + if m.shift { n - 1 } else { 1 }) % n);
             return true;
         }
-        if (m.control && m.shift && !m.alt) || m.platform {
+        if (m.control
+            && m.shift
+            && !m.alt
+            && !matches!(k, "left" | "right" | "up" | "down" | "home" | "end"))
+            || m.platform
+        {
             match k {
                 "c" => t.copy(cx),
                 "v" => t.paste(cx),
                 "f" => t.searching = true,
                 "t" if !m.platform => self.start_terminal(false, cx),
                 "w" if !m.platform => t.close(),
-                _ if m.platform => return false,
+                "d" if !m.platform => self.toggle_terminal_split(cx),
                 _ => return false,
             }
             return true;
@@ -436,7 +568,7 @@ impl ForgeShell {
             {
                 tab.parser.screen_mut().set_scrollback(0);
                 tab.selection = None;
-                tab.send(bytes);
+                t.send(bytes);
             }
         }
         true
@@ -451,8 +583,11 @@ mod tests {
         let mut parser = vt100::Parser::new(3, 20, 12);
         parser.process(b"needle 1\r\na\r\nb\r\nc\r\nNeedle 2\r\nd\r\ne");
         parser.screen_mut().set_scrollback(1);
-        assert_eq!(find_rows(parser.screen_mut(), "needle"), [2, 6]);
+        let hits = search::find(parser.screen_mut(), "needle");
+        assert_eq!(hits.len(), 2);
         assert_eq!(parser.screen().scrollback(), 1);
+        assert_eq!(hits[0].reveal(parser.screen_mut()), ((1, 0), (1, 6)));
+        assert_eq!(hits[1].reveal(parser.screen_mut()), ((0, 0), (0, 6)));
     }
     #[test]
     fn streaming_ansi_unicode_application_keys_and_cursor_reports() {

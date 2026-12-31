@@ -116,6 +116,14 @@ jobs:
       - name: Check startup, storage and restart on X11
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux'"
         run: python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python scripts/smoke.py target/release/wrenna
+      - name: Check agent approvals, withheld context and multi-file edits
+        if: success() && matrix.target == 'linux-x86_64'
+        # Automated approvals are compiled into debug builds only.
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          python scripts/checked.py cargo build --locked -p forge-desktop
+          python scripts/checked.py xvfb-run -a -s "-screen 0 1600x1000x24" python -B scripts/smoke_agent.py target/debug/wrenna
       - name: Check startup, storage and restart on macOS
         if: "!cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS'"
         run: python scripts/checked.py python scripts/smoke.py target/release/wrenna

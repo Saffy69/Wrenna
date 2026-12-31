@@ -9,9 +9,55 @@ enum Choice {
     Tab(usize),
     Session(usize),
     Role(usize),
+    Activity,
 }
 
 impl ForgeShell {
+    pub(in crate::shell) fn role_context(&self, u: &Ui) -> Div {
+        let project = if self.workspace.root.is_some() {
+            self.workspace.name()
+        } else {
+            "Open a project to run this task".into()
+        };
+        let mut context = col()
+            .flex_none()
+            .rounded(u.p(12.))
+            .border_1()
+            .border_color(u.hairline())
+            .bg(u.bg_canvas)
+            .px(u.p(12.));
+        for (icon, name, value) in [
+            ("folder", "Project", project),
+            (
+                "models",
+                "Model",
+                self.ui
+                    .models
+                    .model()
+                    .unwrap_or("Choose a model before sending")
+                    .to_owned(),
+            ),
+            ("config", "Tools", agent::tool_summary(&self.ui.allowed())),
+        ] {
+            if name != "Project" {
+                context = context.child(u.line());
+            }
+            context = context.child(
+                row()
+                    .py(u.p(10.))
+                    .gap(u.p(8.))
+                    .child(u.mark(icon, 15., u.active()))
+                    .child(u.sub(name).w(u.p(56. * u.type_scale)).flex_none())
+                    .child(
+                        options::detail(u, value)
+                            .flex_1()
+                            .text_color(u.text_primary),
+                    ),
+            );
+        }
+        context
+    }
+
     fn chat_choices(&self, sheet: Sheet) -> Vec<Choice> {
         match sheet {
             ModelId => {
@@ -48,6 +94,7 @@ impl ForgeShell {
                     })
                     .map(Choice::Session)
                     .chain((0..AGENTS.len()).map(Choice::Role))
+                    .chain(self.activity_store().is_some().then_some(Choice::Activity))
                     .collect()
             }
             _ => vec![],
@@ -65,6 +112,12 @@ impl ForgeShell {
                 self.attach_tab(i);
             }
             Choice::Role(i) => self.open(Some(Agent(i))),
+            Choice::Activity => {
+                self.open(None);
+                self.run_command("env.ai", cx);
+                self.ui.open_chat_history();
+                self.toggle_activity(cx);
+            }
             Choice::Session(i) => {
                 self.ui.switch_chat(i);
                 self.run_command("env.ai", cx);
@@ -171,7 +224,13 @@ impl ForgeShell {
                 "Enter an exact model ID, or go back and refresh the model list."
             }
             ModelId => "Choose a model from the last refresh or enter its exact ID.",
-            Sessions if count == AGENTS.len() => "No model chats yet. Start a chat with a role.",
+            Sessions
+                if !choices
+                    .iter()
+                    .any(|item| matches!(item, Choice::Session(_))) =>
+            {
+                "No model chats yet. Start a chat with a role."
+            }
             Sessions => "Resume a chat in this project or start one with a new role.",
             AttachTab if count == 0 => {
                 "Open a text file in this project first. Save scratch tabs before attaching them."
@@ -213,6 +272,11 @@ impl ForgeShell {
                         let item = choices[i].clone();
                         let u = &style;
                         let (icon, title, description) = match &item {
+                            Choice::Activity => (
+                                "history",
+                                "Recent agent activity".into(),
+                                "Review local decisions or change what this project saves.".into(),
+                            ),
                             Choice::Model(model) => (
                                 "models",
                                 model.clone(),
@@ -271,6 +335,7 @@ impl ForgeShell {
                             }
                         };
                         let selected = i == s.ui.selected;
+                        let branded = matches!(item, Choice::Model(_));
                         u.choice(
                             format!("assistant-choice-{i}"),
                             selected.then(|| u.select()),
@@ -283,7 +348,8 @@ impl ForgeShell {
                         .gap(u.p(11.))
                         .aria_selected(selected)
                         .tooltip(u.hint(title.clone()))
-                        .child(u.icon(icon, 18.))
+                        .when(branded, |d| d.child(u.brand(24.)))
+                        .when(!branded, |d| d.child(u.icon(icon, 18.)))
                         .child(
                             col()
                                 .flex_1()

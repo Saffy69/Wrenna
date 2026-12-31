@@ -362,6 +362,7 @@ mod tests {
         let snapshot = Snapshot::new(
             api::Profile {
                 source: Source::Public,
+                repository_access: api::RepositoryAccess::Profile,
                 login: "sample".into(),
                 name: None,
                 bio: None,

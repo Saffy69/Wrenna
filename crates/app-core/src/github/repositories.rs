@@ -42,13 +42,15 @@ impl Operation {
             "issues" => Issues,
             "pulls" => Pulls,
             "comments" => Comments,
+            "view" => View,
             "review" => Review,
             "activity" => Activity,
             "commits" => Commits,
             "branches" => Branches,
-            "compare" => Compare,
+            "compare" | "commit" => Compare,
             "create_repo" => CreateRepo,
             "issue" => Issue,
+            "edit" | "clear_body" => Edit,
             "pull" => Pull,
             "comment" => Comment,
             "close" => Close,
@@ -94,6 +96,9 @@ impl Operation {
             Repos | Issues | Pulls | Review | Comments | Activity | Commits | Branches
         )
     }
+    pub fn needs_review_commit(self) -> bool {
+        matches!(self, Merge | Approve | RequestChanges)
+    }
     pub fn numbered(self) -> bool {
         matches!(
             self,
@@ -121,14 +126,60 @@ pub struct RepositoryRequest {
     pub head: String,
     pub page: u32,
     pub public: bool,
+    /// The local revision shown in a push or pull confirmation, if supplied.
+    pub expected_tip: Option<String>,
+    /// Full original values for field-level edits. Display summaries are
+    /// shortened, so they must never be used as replacement issue content.
+    pub original: Option<IssueContent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueContent {
+    pub title: String,
+    pub body: String,
+}
+
+impl IssueContent {
+    fn read(value: &Value) -> Self {
+        Self {
+            title: text(value, "/title").to_owned(),
+            body: text(value, "/body").to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequest {
+    pub base: String,
+    pub base_sha: String,
+    pub head: String,
+    pub head_sha: String,
+    pub changed_files: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    pub draft: bool,
+    pub merged: bool,
+    pub open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepositoryRow {
     pub key: String,
     pub title: String,
     pub detail: String,
     pub pull: bool,
+    pub pull_request: Option<PullRequest>,
+    pub file: Option<ChangedFile>,
+    pub content: Option<IssueContent>,
 }
 
 fn name(value: &str) -> bool {
@@ -139,10 +190,13 @@ fn name(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+fn valid_owner(owner: &str) -> bool {
+    name(owner) && !owner.contains(['.', '_']) && owner.len() <= 39
+}
 pub(super) fn valid_repo(value: &str) -> bool {
-    value.split_once('/').is_some_and(|(owner, repo)| {
-        name(owner) && name(repo) && !owner.contains(['.', '_']) && owner.len() <= 39
-    })
+    value
+        .split_once('/')
+        .is_some_and(|(owner, repo)| valid_owner(owner) && name(repo))
 }
 pub(super) fn reference(value: &str) -> bool {
     !value.is_empty()
@@ -151,16 +205,39 @@ pub(super) fn reference(value: &str) -> bool {
         && !value.contains('\0')
         && git2::Reference::is_valid_name(&format!("refs/heads/{value}"))
 }
+fn commit_sha(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+// GitHub accepts a fork owner's login before the source branch. The colon is
+// specific to GitHub's syntax, never part of a local Git reference.
+fn source_branch(value: &str) -> bool {
+    match value.split_once(':') {
+        Some((owner, branch)) => valid_owner(owner) && reference(branch),
+        None => reference(value),
+    }
+}
+
 fn require(value: bool) -> Result<()> {
     value.then_some(()).ok_or(GitHubError::InvalidOperation)
 }
 
 impl RepositoryRequest {
+    pub fn single_commit(&self) -> bool {
+        self.operation == Compare && self.base.is_empty()
+    }
+
     pub fn validate(&self) -> Result<()> {
         let op = self.operation;
         require(
-            self.body.len() <= 60_000
-                && self.title.len() <= 256
+            (self.body.len() <= 60_000
+                || (op == Edit && self.original.as_ref().is_some_and(|v| v.body == self.body)))
+                && (self.title.len() <= 256
+                    || (op == Edit
+                        && self
+                            .original
+                            .as_ref()
+                            .is_some_and(|v| v.title == self.title)))
                 && self.target.len() <= 4096
                 && self.page <= 10000,
         )?;
@@ -173,14 +250,32 @@ impl RepositoryRequest {
                     && self.target.bytes().all(|b| b.is_ascii_digit()),
             )?;
         }
+        if op.needs_review_commit() && (!commit_sha(&self.head) || !commit_sha(&self.base)) {
+            return Err(GitHubError::MissingReviewCommit);
+        }
         match op {
             CreateRepo => require(name(&self.repo)),
-            Issue | Edit => require(!self.title.trim().is_empty()),
+            Issue => require(!self.title.trim().is_empty()),
+            Edit => {
+                require(!self.title.trim().is_empty())?;
+                let original = self
+                    .original
+                    .as_ref()
+                    .ok_or(GitHubError::InvalidOperation)?;
+                if self.title == original.title && self.body == original.body {
+                    return Err(GitHubError::UnchangedIssue);
+                }
+                Ok(())
+            }
             Pull => require(
-                !self.title.trim().is_empty() && reference(&self.head) && reference(&self.base),
+                !self.title.trim().is_empty() && source_branch(&self.head) && reference(&self.base),
             ),
             Comment | RequestChanges => require(!self.body.trim().is_empty()),
-            Compare | LocalCompare => require(reference(&self.base) && reference(&self.head)),
+            Compare if self.single_commit() => require(reference(&self.head)),
+            Compare => require(reference(&self.base) && source_branch(&self.head)),
+            LocalCompare => {
+                require((self.base.is_empty() || reference(&self.base)) && reference(&self.head))
+            }
             Clone => require(!self.target.trim().is_empty() && !self.target.contains('\0')),
             _ => Ok(()),
         }
@@ -204,6 +299,7 @@ impl RepositoryRequest {
             Review => (Method::GET, format!("pulls/{number}/files"), None),
             View => (Method::GET, format!("issues/{number}"), None),
             Comments => (Method::GET, format!("issues/{number}/comments"), None),
+            Compare if self.single_commit() => (Method::GET, "commits".into(), None),
             Compare => (Method::GET, "compare".into(), None),
             Issue => (
                 Method::POST,
@@ -227,21 +323,31 @@ impl RepositoryRequest {
                 format!("issues/{number}"),
                 Some(json!({"state":if self.operation==Close{"closed"}else{"open"}})),
             ),
-            Edit => (
-                Method::PATCH,
-                format!("issues/{number}"),
-                Some(json!({"title":self.title,"body":self.body})),
-            ),
+            Edit => {
+                let original = self
+                    .original
+                    .as_ref()
+                    .ok_or(GitHubError::InvalidOperation)?;
+                let mut changes = json!({});
+                if self.title != original.title {
+                    changes["title"] = json!(self.title);
+                }
+                if self.body != original.body {
+                    changes["body"] = json!(self.body);
+                }
+                (Method::PATCH, format!("issues/{number}"), Some(changes))
+            }
             Merge => (
                 Method::PUT,
                 format!("pulls/{number}/merge"),
-                Some(json!({"merge_method":"merge"})),
+                Some(json!({"merge_method":"merge","sha":self.head.to_ascii_lowercase()})),
             ),
             Approve | RequestChanges => (
                 Method::POST,
                 format!("pulls/{number}/reviews"),
                 Some(json!({
-                    "event":if self.operation==Approve{"APPROVE"}else{"REQUEST_CHANGES"},"body":self.body
+                    "event":if self.operation==Approve{"APPROVE"}else{"REQUEST_CHANGES"},
+                    "body":self.body,"commit_id":self.head.to_ascii_lowercase()
                 })),
             ),
             _ => return Err(GitHubError::InvalidOperation),
@@ -254,11 +360,16 @@ impl RepositoryRequest {
         let mut url = Url::parse(&format!("https://api.github.com/{path}"))
             .map_err(|_| GitHubError::InvalidOperation)?;
         if self.operation == Compare {
+            let revision = if self.single_commit() {
+                self.head.clone()
+            } else {
+                format!("{}...{}", self.base, self.head)
+            };
             url.path_segments_mut()
                 .map_err(|_| GitHubError::InvalidOperation)?
-                .push(&format!("{}...{}", self.base, self.head));
+                .push(&revision);
         }
-        if self.operation.paged() {
+        if self.operation.paged() || self.single_commit() {
             url.query_pairs_mut()
                 .append_pair("per_page", "30")
                 .append_pair("page", &self.page.max(1).to_string());
@@ -269,12 +380,7 @@ impl RepositoryRequest {
         if self.operation == Repos {
             url.query_pairs_mut().append_pair("sort", "updated");
         }
-        let mut request = github
-            .client
-            .request(method, url)
-            .bearer_auth(session.0.expose())
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
+        let mut request = github.repository_api(method, url, session);
         if let Some(data) = data {
             request = request
                 .header("Content-Type", "application/json")
@@ -300,9 +406,35 @@ fn limit(value: &str, max: usize) -> String {
         value.to_owned()
     }
 }
+fn commit_row(v: &Value) -> Result<RepositoryRow> {
+    let sha = text(v, "/sha");
+    if !commit_sha(sha) {
+        return Err(GitHubError::Response);
+    }
+    Ok(RepositoryRow {
+        key: sha.into(),
+        title: limit(
+            text(v, "/commit/message")
+                .lines()
+                .next()
+                .unwrap_or("Commit"),
+            512,
+        ),
+        detail: format!(
+            "{}  ·  {}  ·  {}",
+            &sha[..10],
+            limit(text(v, "/commit/author/name"), 256),
+            text(v, "/commit/author/date"),
+        ),
+        ..Default::default()
+    })
+}
+
 fn decode(op: Operation, body: Value) -> Result<Vec<RepositoryRow>> {
     let mut items = vec![];
-    if op == Compare {
+    if op == Compare && body.get("sha").is_some() {
+        items.push(commit_row(&body)?);
+    } else if op == Compare {
         items.push(RepositoryRow {
             key: String::new(),
             title: format!(
@@ -312,7 +444,7 @@ fn decode(op: Operation, body: Value) -> Result<Vec<RepositoryRow>> {
                 number(&body, "/behind_by")
             ),
             detail: format!("{} commits", number(&body, "/total_commits")),
-            pull: false,
+            ..Default::default()
         });
     }
     let values: &[Value] = if op == Compare {
@@ -354,21 +486,10 @@ fn decode(op: Operation, body: Value) -> Result<Vec<RepositoryRow>> {
                 limit(text(v, "/commit/sha"), 12),
                 false,
             ),
-            Commits => (
-                text(v, "/sha").into(),
-                text(v, "/commit/message")
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .into(),
-                format!(
-                    "{}  ·  {}  ·  {}",
-                    text(v, "/sha").chars().take(10).collect::<String>(),
-                    text(v, "/commit/author/name"),
-                    text(v, "/commit/author/date")
-                ),
-                false,
-            ),
+            Commits => {
+                items.push(commit_row(v)?);
+                continue;
+            }
             Activity => (
                 String::new(),
                 format!("{}  ·  {}", text(v, "/actor/login"), text(v, "/type")),
@@ -413,7 +534,7 @@ fn decode(op: Operation, body: Value) -> Result<Vec<RepositoryRow>> {
                 )
             }
             _ => {
-                let pull = matches!(op, Pulls | Pull) || v.get("pull_request").is_some();
+                let pull = matches!(op, Pulls | Pull | Review) || v.get("pull_request").is_some();
                 let id = number(v, "/number");
                 if id == 0 {
                     return Err(GitHubError::Response);
@@ -444,22 +565,162 @@ fn decode(op: Operation, body: Value) -> Result<Vec<RepositoryRow>> {
                 },
             ),
             pull,
+            pull_request: None,
+            content: matches!(op, View | Edit).then(|| IssueContent::read(v)),
+            file: matches!(op, Review | Compare).then(|| ChangedFile {
+                path: limit(text(v, "/filename"), 512),
+                previous_path: v["previous_filename"].as_str().map(|v| limit(v, 512)),
+                status: limit(text(v, "/status"), 32),
+                additions: number(v, "/additions"),
+                deletions: number(v, "/deletions"),
+            }),
         });
     }
     Ok(items)
 }
 
+fn pull_details(body: &Value, target: &str) -> Result<RepositoryRow> {
+    let base_sha = text(body, "/base/sha");
+    let head_sha = text(body, "/head/sha");
+    let id = number(body, "/number");
+    if target.parse::<u64>().ok() != Some(id) || !commit_sha(base_sha) || !commit_sha(head_sha) {
+        return Err(GitHubError::Response);
+    }
+    let branch = |which: &str| {
+        let label = text(body, &format!("/{which}/label"));
+        let branch = text(body, &format!("/{which}/ref"));
+        limit(if label.is_empty() { branch } else { label }, 240)
+    };
+    Ok(RepositoryRow {
+        key: id.to_string(),
+        title: format!("#{id}   {}", limit(text(body, "/title"), 256)),
+        detail: limit(text(body, "/body"), 32768),
+        content: Some(IssueContent::read(body)),
+        pull: true,
+        pull_request: Some(PullRequest {
+            base: branch("base"),
+            base_sha: base_sha.to_ascii_lowercase(),
+            head: branch("head"),
+            head_sha: head_sha.to_ascii_lowercase(),
+            changed_files: number(body, "/changed_files"),
+            additions: number(body, "/additions"),
+            deletions: number(body, "/deletions"),
+            draft: body["draft"] == true,
+            merged: body["merged"] == true,
+            open: body["state"] == "open",
+        }),
+        file: None,
+    })
+}
+
 impl GitHub {
+    fn repository_api(&self, method: Method, url: Url, session: &Session) -> RequestBuilder {
+        self.client
+            .request(method, url)
+            .bearer_auth(session.0.expose())
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+    }
+
+    async fn pull(&self, session: &Session, request: &RepositoryRequest) -> Result<RepositoryRow> {
+        let url = Url::parse(&format!(
+            "https://api.github.com/repos/{}/pulls/{}",
+            request.repo, request.target
+        ))
+        .map_err(|_| GitHubError::InvalidOperation)?;
+        let value = self
+            .json(
+                self.repository_api(Method::GET, url, session),
+                512 * 1024,
+                false,
+            )
+            .await?;
+        pull_details(&value, &request.target)
+    }
+
     pub async fn repositories(
         &self,
         session: &Session,
         request: &RepositoryRequest,
     ) -> Result<Vec<RepositoryRow>> {
         let builder = request.build(self, session)?;
-        let response = self
-            .cancellable(self.json(builder, 4 * 1024 * 1024, false))
-            .await?;
-        decode(request.operation, response)
+        let op = request.operation;
+        self.cancellable(async {
+            if op == Edit {
+                // Recheck just the fields the user is changing. GitHub's
+                // issue endpoint also handles pull request titles and bodies.
+                let load = RepositoryRequest {
+                    operation: View,
+                    repo: request.repo.clone(),
+                    target: request.target.clone(),
+                    ..Default::default()
+                };
+                let current: Value = self
+                    .json(load.build(self, session)?, 512 * 1024, false)
+                    .await?;
+                if Some(number(&current, "/number")) != request.target.parse().ok()
+                    || !current["title"].is_string()
+                    || !current
+                        .get("body")
+                        .is_some_and(|v| v.is_null() || v.is_string())
+                {
+                    return Err(GitHubError::Response);
+                }
+                let original = request
+                    .original
+                    .as_ref()
+                    .ok_or(GitHubError::InvalidOperation)?;
+                let current = IssueContent::read(&current);
+                if (request.title != original.title && current.title != original.title)
+                    || (request.body != original.body && current.body != original.body)
+                {
+                    return Err(GitHubError::IssueChanged);
+                }
+            }
+            if op.needs_review_commit() {
+                let current = self.pull(session, request).await?;
+                let current = current.pull_request.ok_or(GitHubError::Response)?;
+                if !current.head_sha.eq_ignore_ascii_case(&request.head)
+                    || !current.base_sha.eq_ignore_ascii_case(&request.base)
+                    || !current.open
+                    || current.merged
+                    || (op == Merge && current.draft)
+                {
+                    return Err(GitHubError::PullChanged);
+                }
+            }
+            // The files endpoint follows the current PR. Check both revisions
+            // across the fetch before presenting its patches as reviewed.
+            let before = if op == Review {
+                Some(self.pull(session, request).await?)
+            } else {
+                None
+            };
+            let response: Value = self.json(builder, 4 * 1024 * 1024, false).await?;
+            if request.single_commit() {
+                let sha = text(&response, "/sha");
+                if !commit_sha(sha)
+                    || (commit_sha(&request.head) && !request.head.eq_ignore_ascii_case(sha))
+                {
+                    return Err(GitHubError::Response);
+                }
+            }
+            let mut rows = decode(op, response)?;
+            if op == View && rows.first().is_some_and(|row| row.pull) {
+                return Ok(vec![self.pull(session, request).await?]);
+            }
+            if let Some(before) = before {
+                let after = self.pull(session, request).await?;
+                let before = before.pull_request.ok_or(GitHubError::Response)?;
+                let current = after.pull_request.as_ref().ok_or(GitHubError::Response)?;
+                if current.base_sha != before.base_sha || current.head_sha != before.head_sha {
+                    return Err(GitHubError::PullChanged);
+                }
+                rows.insert(0, after);
+            }
+            Ok(rows)
+        })
+        .await
     }
 }
 

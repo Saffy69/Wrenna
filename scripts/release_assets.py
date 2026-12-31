@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 from installers import suffix, verify_installer
-from package import GUIDES, ROOT, TARGETS, matches_target, package_layout
+from package import GUIDES, MAC_NOTICES, ROOT, TARGETS, matches_target, package_layout
 from package_archive import checksums, sha256
 from package_licenses import ASSET_LICENSES
 
@@ -75,6 +75,10 @@ def verify_payload(archive, folder, platform):
     for name, path in source_files.items():
         if digests[name] != sha256(ROOT / path):
             raise ValueError(f"Packaged {name} does not match the release source for {platform}")
+    if platform.startswith("macos-"):
+        for bundled, original in MAC_NOTICES.items():
+            if digests[bundled] != digests[original]:
+                raise ValueError(f"Installed {bundled} does not match {original}")
     return records["BUILD.txt"].decode("utf-8").splitlines()
 
 

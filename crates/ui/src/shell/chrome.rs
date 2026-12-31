@@ -604,7 +604,7 @@ impl ForgeShell {
                     .mt(u.p(if compact { 0. } else { 4. }))
                     .mb(u.p(if compact { 9. } else { 14. }))
                     .gap(u.p(9.))
-                    .child(u.icon("wrenna", 28.))
+                    .child(u.brand(32.))
                     .child(
                         u.label("Wrenna", 21., u.text_primary)
                             .font_weight(FontWeight::BOLD),

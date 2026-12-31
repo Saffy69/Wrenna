@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Saffy69/Wrenna/releases/tag/v1.0.0"><img alt="Stable release 1.0.0" src="https://img.shields.io/badge/stable-v1.0.0-f97316?style=flat-square"></a>
+  <a href="https://github.com/Saffy69/Wrenna/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/Saffy69/Wrenna?label=stable&amp;color=f97316&amp;style=flat-square"></a>
   <a href="https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml"><img alt="Desktop validation" src="https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml/badge.svg?branch=main"></a>
   <a href="docs/INSTALL.md"><img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-x64%20%2B%20ARM64-1769aa?style=flat-square"></a>
   <a href="rust-toolchain.toml"><img alt="Rust 1.100.1" src="https://img.shields.io/badge/Rust-1.100.1-444444?style=flat-square&amp;logo=rust"></a>
@@ -43,10 +43,7 @@
 
 [Latest published release](https://github.com/Saffy69/Wrenna/releases/latest) · [Installation and upgrades](docs/INSTALL.md) · [Changes in 1.1.0](docs/releases/1.1.0.md)
 
-This branch contains **Wrenna 1.1.0**. During validation, signed-in GitHub users can download test artifacts from a [successful desktop run](https://github.com/Saffy69/Wrenna/actions/workflows/desktop.yml?query=branch%3Acodex%2Fstable-validation). The direct links below become available when the maintainer publishes v1.1.0.
-
-<details>
-<summary>Wrenna 1.1.0 installers and portable downloads</summary>
+Choose a **Wrenna 1.1.0** download for your operating system and processor. The ZIP files are portable builds.
 
 | Platform | Intel or AMD x86-64 | ARM64 |
 | --- | --- | --- |
@@ -56,9 +53,7 @@ This branch contains **Wrenna 1.1.0**. During validation, signed-in GitHub users
 
 [SHA-256 checksums](https://github.com/Saffy69/Wrenna/releases/download/v1.1.0/SHA256SUMS)
 
-</details>
-
-On Windows, open Setup and follow the prompts. On macOS, open the DMG and drag **Wrenna** to **Applications**. On Linux, extract the archive and open `wrenna` on a glibc desktop with X11 or Wayland and Vulkan. Test builds use an ad hoc macOS signature and unsigned Windows binaries. Device policies may block launch.
+On Windows, open Setup and follow the prompts. On macOS, open the DMG and drag **Wrenna** to **Applications**. On Linux, extract the archive and open `wrenna` on a glibc desktop with X11 or Wayland and Vulkan. Windows builds are unsigned. macOS builds use an ad hoc signature without notarization. Device policies may block launch.
 
 ## Try Sierra
 
@@ -88,13 +83,17 @@ Start with your own folder or launch the example from the extracted directory. S
 
 Open the palette and choose **Use VS Code** or **Use Vim**. The Vim preset includes motions, operators, visual selections and commands such as `:wq`. Press **F1** then **Tab** to add your own shortcuts. [Explore the keymaps](docs/WORKBENCH.md#keyboard-shortcuts).
 
-**From edit to commit** — Type `!` in an HTML file and press Tab for an HTML5 page. Move between fields with Tab and Shift Tab. Import symbols into a [project map](docs/WORKBENCH.md#project-map), connect nodes and jump back to code. Open **Terminal** to work in a persistent shell, split a second session or search the scrollback.
+**From edit to commit** — Type `!` in an HTML file and press Tab for an HTML5 page. Try `</` to complete a closing tag. Import symbols into a [project map](docs/WORKBENCH.md#project-map), connect nodes with **Ctrl L** and double-click a source node to return to code. In **Terminal**, press **Ctrl Shift D** for a second shell or **Shift-click** an existing tab to pair it. Drag the divider to resize both panes.
 
-**Changes** stages files, reviews commits and switches branches. Open **GitHub and local history** from the command palette to compare revisions, clone and sync repositories or review a pull request. [Connect GitHub and check permissions](docs/WORKBENCH.md#profile-and-github).
+**Changes** stages files, reviews commits and switches branches. Open **GitHub and local history** from the command palette to inspect local commits offline. With GitHub connected, compare a fork, sync repositories or review a pull request. [Explore repository shortcuts and permissions](docs/WORKBENCH.md#repositories-and-reviews).
 
 ## An assistant you can inspect
 
-Start offline with `/files`, `/outline` or `/changes`. In **Models**, configure OpenAI, Anthropic Claude, Ollama or a compatible gateway. Choose a role in **Agents** and grant only the tools you need. Before a model sees a file, you can inspect both the proposed read and its result.
+Start offline with `/files`, `/outline` or `/changes`. In **Models**, configure OpenAI, Anthropic Claude, Ollama or a compatible gateway. Choose a role in **Agents** and grant only the tools you need.
+
+[![The Agents view in Sierra with Developer, Reviewer and Researcher roles and a local session history](docs/screenshots/agents.png)](docs/screenshots/agents.png)
+
+Ask a Reviewer to check the selected code. Inspect the proposed action first, then decide whether to share the selected text with the model. You can withhold a result even after allowing the read. [Review editor context and Git changes](docs/WORKBENCH.md#review-editor-context-and-git-changes).
 
 **Suggest edit** changes an open buffer for you to inspect and save. An approved **Edit files** agent action writes the reviewed changes to disk. An approved command runs with your operating system permissions. [Review an agent task](docs/WORKBENCH.md#run-an-agent).
 

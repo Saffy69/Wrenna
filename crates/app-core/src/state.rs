@@ -10,8 +10,49 @@ use forge_storage::{
     ForgeConfig, ForgePaths, KeyboardPreferences, LayoutState, PreviewSelection, StateStore,
 };
 use parking_lot::Mutex;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::broadcast;
+
+/// A database handle scoped to a confirmed workspace. It remains valid when
+/// a window changes projects, so a stopped run can record its final status.
+#[derive(Clone)]
+pub struct AgentActivityStore {
+    db: Arc<Mutex<StateStore>>,
+    project: WorkspaceId,
+}
+
+impl AgentActivityStore {
+    pub fn enabled(&self) -> ForgeResult<bool> {
+        self.db.lock().agent_activity_enabled(self.project)
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> ForgeResult<()> {
+        self.db
+            .lock()
+            .set_agent_activity_enabled(self.project, enabled)
+    }
+
+    pub fn start(&self, activity: &forge_storage::AgentActivity) -> ForgeResult<Option<i64>> {
+        self.db.lock().begin_agent_activity(self.project, activity)
+    }
+
+    pub fn update(&self, id: i64, activity: &forge_storage::AgentActivity) -> ForgeResult<()> {
+        self.db
+            .lock()
+            .update_agent_activity(self.project, id, activity)
+    }
+
+    pub fn list(&self) -> ForgeResult<Vec<(i64, forge_storage::AgentActivity)>> {
+        self.db.lock().list_agent_activity(self.project)
+    }
+
+    pub fn clear(&self) -> ForgeResult<()> {
+        self.db.lock().clear_agent_activity(self.project)
+    }
+}
 
 /// Central headless application controller.
 /// Owns configuration, SQLite persistence, command/keymap registries, workspace state,
@@ -20,7 +61,8 @@ pub struct AppCore {
     paths: ForgePaths,
     config: ForgeConfig,
     layout: LayoutState,
-    store: Mutex<StateStore>,
+    store: Arc<Mutex<StateStore>>,
+    allow_agent_activity: bool,
     commands: CommandRegistry,
     keymaps: KeymapRegistry,
     active_workspace: Option<WorkspaceRecord>,
@@ -53,7 +95,8 @@ impl AppCore {
             paths,
             config,
             layout,
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
+            allow_agent_activity: true,
             commands,
             keymaps,
             active_workspace,
@@ -109,6 +152,21 @@ impl AppCore {
             self.store.lock().save_previews(workspace.id, selection)?;
         }
         Ok(())
+    }
+
+    /// Omit the local activity feature in sample and ephemeral profiles.
+    pub fn disable_agent_activity(&mut self) {
+        self.allow_agent_activity = false;
+    }
+
+    /// Capture the app-local database and project scope on the UI thread.
+    /// The agent can write a final status after the active project changes.
+    pub fn agent_activity_store(&self, project: WorkspaceId) -> Option<AgentActivityStore> {
+        let active = self.active_workspace.as_ref()?;
+        (self.allow_agent_activity && active.id == project).then(|| AgentActivityStore {
+            db: self.store.clone(),
+            project,
+        })
     }
 
     pub fn load_missions(

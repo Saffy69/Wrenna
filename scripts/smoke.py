@@ -35,6 +35,9 @@ def open_window(binary, project, profile, *args, shortcuts=False):
     if shortcuts:
         required.append("Wrenna workspace, palette and terminal shortcuts verified")
         required.append("Wrenna extension catalog and detail navigation verified")
+        required.append("Wrenna assistant navigation and model setup verified")
+        required.append("Wrenna HTML expansion and field navigation verified")
+        required.append("Wrenna line selection, movement and undo verified")
         required.append("Wrenna unsaved changes guard verified")
     if (
         result.returncode
@@ -112,6 +115,11 @@ def smoke(binary):
         (project / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
         open_window(binary, project, profile)
         verify_database(profile / "data" / "forge.db")
+        if (profile / "data" / "Examples").exists() or (profile / "data" / "example").exists():
+            raise RuntimeError("A regular launch installed an example")
+        with closing(sqlite3.connect((profile / "data" / "forge.db").as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT name FROM recent_workspaces").fetchall() != [(project.name,)]:
+                raise RuntimeError("The fresh profile includes an unexpected workspace")
         other = root / "Route planner"
         other.mkdir()
         selected = other / "trail notes.md"
@@ -126,7 +134,7 @@ def smoke(binary):
         if selected.read_bytes() != b"# Trails\n":
             raise RuntimeError("Opening the file changed its contents")
         open_window(binary, project, profile, "--sierra", shortcuts=True)
-        print("Verified workspace shortcuts, Extensions navigation, theme, terminal and unsaved changes on Quit")
+        print("Verified shortcuts, Assistant, model setup, HTML snippets, Extensions, theme, terminal and Quit")
         example = profile / "data" / "example"
         verify_database(example / "forge.db")
         source = example / "Examples" / "Sierra" / "src" / "main.rs"

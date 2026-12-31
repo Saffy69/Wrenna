@@ -10,10 +10,40 @@ pub enum Source {
     Public,
 }
 
+/// OAuth scope returned by GitHub for the verified account.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RepositoryAccess {
+    #[default]
+    Profile,
+    Public,
+    Private,
+}
+
+impl RepositoryAccess {
+    fn resolve(headers: &reqwest::header::HeaderMap) -> Self {
+        let mut access = Self::Profile;
+        for scope in headers
+            .get_all("x-oauth-scopes")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .map(str::trim)
+        {
+            match scope {
+                "repo" => return Self::Private,
+                "public_repo" => access = Self::Public,
+                _ => (),
+            }
+        }
+        access
+    }
+}
+
 /// A snapshot of public data. A successful empty list differs from an unavailable list.
 #[derive(Clone, Debug)]
 pub struct Profile {
     pub source: Source,
+    pub repository_access: RepositoryAccess,
     pub login: String,
     pub name: Option<String>,
     pub bio: Option<String>,
@@ -113,7 +143,15 @@ impl GitHub {
     }
 
     async fn fetch(&self, path: &str, session: Option<&Session>) -> Result<Profile> {
-        let user: User = self.json(self.api(path, session), 64 * 1024, false).await?;
+        let (body, headers) = self
+            .body_with_headers(self.api(path, session), 64 * 1024, false)
+            .await?;
+        let user: User = serde_json::from_slice(&body).map_err(|_| GitHubError::Response)?;
+        let repository_access = if session.is_some() {
+            RepositoryAccess::resolve(&headers)
+        } else {
+            RepositoryAccess::Profile
+        };
         if !valid_login(&user.login) {
             return Err(GitHubError::Response);
         }
@@ -144,6 +182,7 @@ impl GitHub {
             } else {
                 Source::Public
             },
+            repository_access,
             name: user.name.as_deref().and_then(|v| text(v, 80)),
             bio: user.bio.as_deref().and_then(|v| text(v, 180)),
             location: user.location.as_deref().and_then(|v| text(v, 80)),
