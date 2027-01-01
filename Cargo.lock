@@ -1989,6 +1989,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-lsp"
+version = "1.1.0"
+dependencies = [
+ "lsp-types",
+ "parking_lot",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "forge-sessions"
 version = "1.1.0"
 dependencies = [
@@ -2040,6 +2055,7 @@ dependencies = [
  "forge-common",
  "forge-extensions",
  "forge-live",
+ "forge-lsp",
  "forge-sessions",
  "forge-storage",
  "forge-telemetry",

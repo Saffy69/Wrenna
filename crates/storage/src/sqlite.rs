@@ -221,6 +221,16 @@ impl StateStore {
         self.load_state(&format!("previews/{id}"))
     }
 
+    /// Whether the user lets a language server run this project's code.
+    /// `None` until they decide.
+    pub fn load_language_choice(&self, id: WorkspaceId) -> ForgeResult<Option<bool>> {
+        self.load_state(&format!("language/{id}"))
+    }
+
+    pub fn save_language_choice(&self, id: WorkspaceId, allowed: bool) -> ForgeResult<()> {
+        self.save_state(&format!("language/{id}"), &allowed)
+    }
+
     pub fn load_extension_preferences(&self, id: WorkspaceId) -> ForgeResult<ExtensionPreferences> {
         Ok(self
             .load_state(&format!("extensions/browser/{id}"))?
@@ -313,6 +323,19 @@ mod tests {
                 .unwrap(),
             Some(legacy)
         );
+    }
+
+    #[test]
+    fn allowing_a_language_server_applies_to_one_project_and_can_be_undone() {
+        let store = StateStore::open_in_memory().unwrap();
+        let (project, other) = (WorkspaceId::new(), WorkspaceId::new());
+        assert_eq!(store.load_language_choice(project).unwrap(), None);
+        for allowed in [true, false] {
+            store.save_language_choice(project, allowed).unwrap();
+            let saved = store.load_language_choice(project).unwrap();
+            assert_eq!(saved, Some(allowed));
+        }
+        assert_eq!(store.load_language_choice(other).unwrap(), None);
     }
 
     #[test]

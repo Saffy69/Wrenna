@@ -100,7 +100,7 @@ fn preview(action: &Action, prepared: &Prepared) -> String {
         Action::Editor { view: EditorView::Selection } => {
             "Read the active project file’s name, cursor positions and selected text, including unsaved edits.".into()
         }
-        Action::Problems {} => "Syntax diagnostics for the active file".into(),
+        Action::Problems {} => "Errors and warnings from the language server if it is on,\nor syntax errors in the active file".into(),
         Action::Mission { text } | Action::Collaborate { text } => text.clone(),
         _ => {
             // Keep every supplied field visible, including empty fields that

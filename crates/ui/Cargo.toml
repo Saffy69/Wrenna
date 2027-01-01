@@ -13,6 +13,7 @@ forge-assistant.workspace = true
 forge-common.workspace = true
 forge-extensions.workspace = true
 forge-live.workspace = true
+forge-lsp.workspace = true
 forge-sessions.workspace = true
 forge-storage.workspace = true
 forge-telemetry.workspace = true

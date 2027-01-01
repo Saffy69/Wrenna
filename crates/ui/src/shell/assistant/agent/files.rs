@@ -9,14 +9,27 @@ use std::{cell::Cell, path::Path};
 const MAX_SCAN_ENTRIES: usize = 20_000;
 const MAX_SCAN_BYTES: u64 = 32 * 1024 * 1024;
 
-pub(super) struct Patch {
+#[derive(Clone)]
+pub(in crate::shell) struct Patch {
     pub path: PathBuf,
     pub review: String,
     original: Option<String>,
     replacement: String,
 }
 
-fn read_original(root: &Path, path: &Path) -> Result<Option<String>, String> {
+impl Patch {
+    /// For a file that has its own review.
+    pub(in crate::shell) fn new(path: PathBuf, original: String, replacement: String) -> Self {
+        Self {
+            path,
+            review: String::new(),
+            original: Some(original),
+            replacement,
+        }
+    }
+}
+
+pub(in crate::shell) fn read_original(root: &Path, path: &Path) -> Result<Option<String>, String> {
     // A missing destination still needs every existing parent checked.
     // Otherwise a broken link late in a batch can fail after another file
     // has already been changed. Never create a directory while reviewing.
@@ -164,7 +177,11 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-pub(super) fn apply(root: &Path, patches: &[Patch], cancel: &AtomicBool) -> Result<String, String> {
+pub(in crate::shell) fn apply(
+    root: &Path,
+    patches: &[Patch],
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     for patch in patches {
         check_cancelled(cancel)?;
         if read_original(root, &patch.path)? != patch.original {

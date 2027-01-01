@@ -1,4 +1,5 @@
-//! Local project actions. Only explicit UI actions start a command.
+//! Local project actions. Only explicit UI actions start a command. The one
+//! exception, rust-analyzer, needs the user's approval for each project.
 use super::*;
 use std::{
     io::{self, Read},
@@ -14,6 +15,7 @@ mod history;
 mod repository;
 mod source_control;
 mod terminal;
+pub(super) use terminal::{language_server, tool_path};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -410,6 +412,7 @@ impl ForgeShell {
                 .switch_chat_project(self.project.root.take(), &self.workspace.root);
             self.project = ProjectTools::default();
             self.project.root = self.workspace.root.clone();
+            self.language = Default::default();
             self.ui.search = Default::default();
             self.ui.slide = 0;
             self.ui.dock = Dock::Terminal;
@@ -894,50 +897,6 @@ impl ForgeShell {
         pane
     }
 
-    fn problems(&self, u: &Ui, cx: &mut Context<Self>) -> Div {
-        let outline = &self.ui.outline;
-        let mut list = col()
-            .flex_1()
-            .id("problems")
-            .overflow_y_scroll()
-            .px(u.p(14.));
-        for (i, entry) in outline.problems().enumerate() {
-            let navigation::Destination::Code(pos) = entry.target else {
-                continue;
-            };
-            list = list.child(
-                u.hit(format!("problem-{i}"), cx, move |s, _| {
-                    s.ui.jump = Some((pos.line, pos.character));
-                    s.ui.last_editor = None;
-                })
-                .gap(u.p(8.))
-                .px(u.p(7.))
-                .h(u.p(28.))
-                .flex_none()
-                .child(u.icon("error", 16.))
-                .child(u.text(entry.label.clone()).flex_1())
-                .child(u.sub(format!(
-                    "Ln {}, Col {}",
-                    pos.line + 1,
-                    pos.character + 1
-                ))),
-            );
-        }
-        if outline.problems().next().is_none() {
-            let msg = if outline.pending {
-                "Checking syntax…"
-            } else if let Some(msg) = &outline.message {
-                msg.as_str()
-            } else if self.workspace.current().is_none_or(|t| t.state.is_none()) {
-                "Open a source file to check its syntax."
-            } else {
-                "No syntax errors in this file."
-            };
-            list = list.child(u.sub(msg.to_owned()).p(u.p(7.)));
-        }
-        col().flex_1().child(list)
-    }
-
     pub(super) fn project_dock(&self, u: &Ui, h: f32, cx: &mut Context<Self>) -> Div {
         let t = &self.project;
         let selected = self.ui.dock;
@@ -953,11 +912,7 @@ impl ForgeShell {
         for (tab, label, count) in [
             (Dock::Terminal, "Terminal", 0),
             (Dock::Tasks, "Tasks", usize::from(t.running.is_some())),
-            (
-                Dock::Problems,
-                "Problems",
-                self.ui.outline.problems().count(),
-            ),
+            (Dock::Problems, "Problems", self.problem_count()),
             (Dock::Changes, "Changes", t.rows.len()),
         ] {
             let on = selected == tab;
@@ -1044,7 +999,19 @@ impl ForgeShell {
                 );
                 self.command_output(u, h, cx)
             }
-            Dock::Problems => self.problems(u, cx),
+            Dock::Problems => {
+                if self.language.available() {
+                    controls = controls.child(
+                        u.button("language-support", "bug", cx, |s, _| {
+                            s.open(Some(Sheet::LanguageSupport))
+                        })
+                        .size(u.p(26.))
+                        .aria_label("Language support")
+                        .tooltip(u.hint("Language support")),
+                    );
+                }
+                self.problems(u, cx)
+            }
             Dock::Changes => {
                 controls = controls
                     .child(

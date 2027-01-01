@@ -1,6 +1,7 @@
-//! Built-in templates. Only these trusted templates interpret placeholder
-//! delimiters. Extension snippets remain literal, including shell variables.
+//! Built-in templates, and the fields of suggestions from language servers.
+//! Extension snippets remain literal, including shell variables.
 mod html;
+mod syntax;
 
 use super::*;
 use gpui_component::input::{EditorState, Enter, InputEditsEvent, Rope, RopeExt};
@@ -271,10 +272,27 @@ fn templates(language: &str) -> &'static [Template] {
     }
 }
 
-struct Expansion {
-    text: String,
-    start: usize,
-    fields: Vec<Range<usize>>,
+pub(super) use syntax::parse;
+
+/// Text with fields to fill in, in the order that Tab visits them.
+pub(super) struct Expansion {
+    pub text: String,
+    /// Everything here is an offset in the whole document.
+    pub start: usize,
+    pub fields: Vec<Range<usize>>,
+    pub finish: usize,
+    /// Which of the server's suggestions this is.
+    pub source: Option<usize>,
+}
+
+/// What an edit means for the suggestions.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Edited {
+    Other,
+    /// One character, and whether local suggestions are worth showing.
+    Typed(char, bool),
+    /// This suggestion from the server.
+    Accepted(usize),
 }
 
 fn expand(template: &str, indent: &str, start: usize) -> Expansion {
@@ -293,9 +311,11 @@ fn expand(template: &str, indent: &str, start: usize) -> Expansion {
         }
     }
     Expansion {
+        finish: start + text.len(),
         text,
         start,
         fields,
+        source: None,
     }
 }
 
@@ -315,6 +335,7 @@ struct Fields {
 impl Fields {
     fn adjust(&mut self, old: Range<usize>, inserted_end: usize, selection: Range<usize>) -> bool {
         let field = &mut self.ranges[self.current];
+        let before = field.end;
         // A paste can end inside a placeholder even though it started in
         // surrounding syntax. Such an edit must cancel the field session.
         if old.start < field.start || old.end > field.end {
@@ -326,12 +347,26 @@ impl Fields {
             return false;
         }
         field.end = end;
-        self.finish = self.finish.saturating_add_signed(delta);
-        for following in &mut self.ranges[self.current + 1..] {
-            following.start = following.start.saturating_add_signed(delta);
-            following.end = following.end.saturating_add_signed(delta);
+        // A server's fields don't have to be in the order of the text.
+        if self.finish >= before {
+            self.finish = self.finish.saturating_add_signed(delta);
+        }
+        for (i, other) in self.ranges.iter_mut().enumerate() {
+            if i != self.current && other.start >= before {
+                other.start = other.start.saturating_add_signed(delta);
+                other.end = other.end.saturating_add_signed(delta);
+            }
         }
         true
+    }
+
+    /// An import that was added above.
+    fn shift(&mut self, delta: isize) {
+        self.finish = self.finish.saturating_add_signed(delta);
+        for range in &mut self.ranges {
+            range.start = range.start.saturating_add_signed(delta);
+            range.end = range.end.saturating_add_signed(delta);
+        }
     }
 
     fn step(&mut self, previous: bool) -> Option<Range<usize>> {
@@ -342,6 +377,33 @@ impl Fields {
         };
         self.ranges.get(self.current).cloned()
     }
+}
+
+/// Replacing a selection with one typed character (including Ctrl+A,
+/// ! in an existing HTML file) should offer the same templates.
+fn typed(
+    v: &EditorState,
+    lang: &str,
+    edit: &gpui_component::input::InputEdit,
+    snapshot: &Rope,
+) -> Edited {
+    if edit.new_end_byte != v.cursor()
+        || edit.new_end_byte - edit.start_byte > 4
+        || !v.selected_range().is_empty()
+        || v.text().len() > 1024 * 1024
+    {
+        return Edited::Other;
+    }
+    let inserted = snapshot.slice(edit.start_byte..edit.new_end_byte);
+    let mut inserted = inserted.chars();
+    let (Some(c), None) = (inserted.next(), inserted.next()) else {
+        return Edited::Other;
+    };
+    let query = prefix(v.text(), v.cursor(), lang);
+    let local = query.len() >= 2
+        || templates(lang).iter().any(|item| item.0 == query)
+        || (lang == "HTML" && html::is_closing(v.text(), v.cursor() - query.len()));
+    Edited::Typed(c, local)
 }
 
 fn blank_around(text: &Rope, start: usize, cursor: usize) -> bool {
@@ -401,6 +463,23 @@ fn available_templates(
 }
 
 impl Session {
+    /// Shown together with what [`Session::items`] returned.
+    pub fn offer(&mut self, expansions: Vec<Expansion>) {
+        self.offered.splice(0..0, expansions);
+    }
+
+    /// The user moved the highlight in the menu.
+    pub fn navigated(&self) -> bool {
+        self.menu_navigated
+    }
+
+    /// The menu starts with the server's suggestions.
+    fn offers_from_server(&self) -> bool {
+        self.offered
+            .first()
+            .is_some_and(|item| item.source.is_some())
+    }
+
     pub fn items(
         &mut self,
         lang: &str,
@@ -466,15 +545,31 @@ impl Session {
         lang: &str,
         event: &InputEditsEvent,
         cx: &mut Context<EditorState>,
-    ) -> bool {
+    ) -> Edited {
         let offered = std::mem::take(&mut self.offered);
+        if let Some(fields) = &mut self.active {
+            let first = fields.ranges.iter().map(|range| range.start).min();
+            let edits = event.edits().iter().map(|(edit, _)| edit);
+            let above = edits
+                .clone()
+                .all(|edit| Some(edit.old_end_byte.max(edit.new_end_byte)) <= first);
+            let delta: isize = edits
+                .map(|edit| edit.new_end_byte as isize - edit.old_end_byte as isize)
+                .sum();
+            let cursor = v.selected_range().start.checked_add_signed(-delta);
+            // Typing above instead of adding an import moves the cursor there.
+            if above && cursor >= first {
+                fields.shift(delta);
+                return Edited::Other;
+            }
+        }
         let [(edit, snapshot)] = event.edits() else {
             self.active = None;
-            return false;
+            return Edited::Other;
         };
         if v.selections().len() != 1 || snapshot.len() != v.text().len() {
             self.active = None;
-            return false;
+            return Edited::Other;
         }
         if let Some(item) = offered.into_iter().find(|item| {
             edit.start_byte == item.start
@@ -484,13 +579,18 @@ impl Session {
                 && v.text().slice(item.start..v.cursor()) == item.text
         }) {
             v.dismiss_completion_overlay(cx);
-            v.set_selected_range(item.fields[0].clone(), cx);
-            self.active = Some(Fields {
-                ranges: item.fields,
-                current: 0,
-                finish: edit.new_end_byte,
-            });
-            return false;
+            self.active = None;
+            if let Some(first) = item.fields.first() {
+                v.set_selected_range(first.clone(), cx);
+                self.active = Some(Fields {
+                    ranges: item.fields,
+                    current: 0,
+                    finish: item.finish,
+                });
+            } else if item.finish != v.cursor() {
+                v.set_selected_range(item.finish..item.finish, cx);
+            }
+            return item.source.map_or(Edited::Other, Edited::Accepted);
         }
         if let Some(fields) = &mut self.active {
             if fields.adjust(
@@ -498,28 +598,12 @@ impl Session {
                 edit.new_end_byte,
                 v.selected_range(),
             ) {
-                return false;
+                // Suggestions help with what belongs into a field.
+                return typed(v, lang, edit, snapshot);
             }
             self.active = None;
         }
-        // Replacing a selection with one typed character (including Ctrl+A,
-        // ! in an existing HTML file) should offer the same templates.
-        if edit.new_end_byte != v.cursor()
-            || edit.new_end_byte - edit.start_byte > 4
-            || snapshot
-                .slice(edit.start_byte..edit.new_end_byte)
-                .chars()
-                .count()
-                != 1
-            || !v.selected_range().is_empty()
-            || v.text().len() > 1024 * 1024
-        {
-            return false;
-        }
-        let query = prefix(v.text(), v.cursor(), lang);
-        query.len() >= 2
-            || templates(lang).iter().any(|item| item.0 == query)
-            || (lang == "HTML" && html::is_closing(v.text(), v.cursor() - query.len()))
+        typed(v, lang, edit, snapshot)
     }
 
     fn navigate(
@@ -614,7 +698,9 @@ impl ForgeShell {
         if menu.open
             && menu.trigger_start_offset == Some(start)
             && menu.query == query
-            && (tab.snippets.menu_navigated || (!exact && !closing))
+            && (tab.snippets.menu_navigated
+                || tab.snippets.offers_from_server()
+                || (!exact && !closing))
         {
             return state.update(cx, |v, cx| {
                 v.route_overlay_action(

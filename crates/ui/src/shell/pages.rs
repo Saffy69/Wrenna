@@ -664,6 +664,15 @@ impl ForgeShell {
                 self.ui.wrap,
                 cx,
                 |s, _| s.toggle_wrap(),
+            ))
+            .child(u.line())
+            .child(u.switch(
+                "Inlay hints",
+                "Show types and parameter names from the language server",
+                "editor",
+                self.core.lock().config().inlay_hints,
+                cx,
+                |s, cx| s.toggle_hints(cx),
             ));
         col()
             .flex_none()

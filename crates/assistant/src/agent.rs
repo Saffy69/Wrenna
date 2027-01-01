@@ -131,7 +131,7 @@ operations! {
     Outline,"outline_file",Read,"Get symbols, line ranges and syntax errors for a source file. Uses its open buffer (including unsaved edits) or the saved file. Limited to 1 MiB.",{path:String};
     Search,"search_code",Read,"Find literal text on a single line in saved project files, ignoring case. Filter by a substring of the relative path (e.g. src/ or .rs). Use an empty filter for all files.",{query:String,#[serde(default)] filter:String};
     Open,"open_file",Read,"Open a text file in the editor and place the cursor at the one-based line.",{path:String,line:String};
-    Problems,"diagnostics",Read,"Get current syntax diagnostics for the active editor.",{};
+    Problems,"diagnostics",Read,"Get errors and warnings. With language support on, this covers Rust and Go projects and the open files of other languages. Rust type errors reflect saved files. Otherwise covers the syntax of the active editor.",{};
     Edit,"edit_files",Edit,"Save up to 12 reviewed replacements across project files. Every nonempty before must uniquely match the original file. Multiple matches in one file cannot overlap. Empty before creates a new file.",{changes:Vec<Change>};
     Shell,"run_command",Shell,"Run one noninteractive shell command in the project for building, tests or debugging. No secrets or interactive programs.",{command:String};
     GitRead,"inspect_git",GitRead,"Read local Git status, branches, log or diff. Use path only for diff, otherwise empty.",{action:String,path:String};

@@ -58,7 +58,14 @@ impl ForgeShell {
             if !self.workspace.can_navigate(back) {
                 return;
             }
-            self.workspace.navigate(back);
+            let editor = self.workspace.current().and_then(|tab| tab.state.as_ref());
+            let here = editor.map(|state| state.read(cx).cursor_position());
+            let jump = self
+                .workspace
+                .navigate(back, here.map(|at| (at.line, at.character)));
+            if jump.is_some() {
+                self.ui.jump = jump;
+            }
         }
         self.run_command("env.editor", cx);
     }
@@ -792,11 +799,25 @@ impl ForgeShell {
                         s.show_tools(project_tools::Dock::Problems, cx)
                     })
                     .gap(u.p(5.))
-                    .tooltip(u.hint("Syntax problems in this file"))
+                    .tooltip(u.hint(self.problems_hint()))
                     .child(u.mark(icon, 15., color))
                     .child(text(label)),
                 )
             })
+            .when_some(
+                self.language_offer().filter(|_| width > 900.),
+                |d, label| {
+                    d.child(u.separator().h(u.p(12.))).child(
+                        u.hit("status-language", cx, |s, _| {
+                            s.open(Some(Sheet::LanguageSupport))
+                        })
+                        .gap(u.p(5.))
+                        .tooltip(u.hint("Find errors and definitions with a language server"))
+                        .child(u.icon("bug", 14.))
+                        .child(text(label)),
+                    )
+                },
+            )
             .child(space());
         if active != View::Editor || self.ui.browser.is_some() || self.ui.preview_expanded {
             return bar

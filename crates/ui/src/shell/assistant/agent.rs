@@ -3,7 +3,7 @@
 //! separate decisions bound to a project, chat, connection and one ticket.
 mod editor_context;
 mod extension_list;
-mod files;
+pub(in crate::shell) mod files;
 mod github;
 #[cfg(debug_assertions)]
 mod smoke;
@@ -12,7 +12,11 @@ mod view;
 use super::*;
 use forge_assistant::agent::{Access, Action, Call, Decision, EditorView, MAX_RESULT, Run, Step};
 use forge_storage::{ActivityDecision, ActivityStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use language::Checked;
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use uuid::Uuid;
 
 pub(super) const TOOLS: [(&str, &str, &str, Access); 10] = [
@@ -556,6 +560,46 @@ impl ForgeShell {
         }
     }
 
+    /// Wait for the language servers to finish with the latest edits. Returns
+    /// false if there are none and only the syntax check is available.
+    fn agent_checks(&mut self, id: Uuid, root: PathBuf, cx: &mut Context<Self>) -> bool {
+        let visible = |path: &Path| {
+            path.to_str()
+                .is_some_and(|p| files::visible(&p.replace(std::path::MAIN_SEPARATOR, "/")))
+        };
+        if self.agent_diagnostics(Duration::ZERO, visible).is_none() {
+            return false;
+        }
+        cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
+            loop {
+                let done = this.update(cx, |s, cx| {
+                    if !s.active_agent(id) || s.workspace.root.as_ref() != Some(&root) {
+                        return true;
+                    }
+                    let result = match s.agent_diagnostics(started.elapsed(), visible) {
+                        Some(Checked::Waiting) => return false,
+                        Some(Checked::Done(text)) => Ok(text),
+                        None => Err(
+                            "The language server stopped. Call diagnostics again for a syntax check."
+                                .into(),
+                        ),
+                    };
+                    s.agent_result(id, result, cx);
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+            }
+        })
+        .detach();
+        true
+    }
+
     pub(in crate::shell) fn agent_command_complete(
         &mut self,
         stop: &Arc<AtomicBool>,
@@ -713,6 +757,7 @@ impl ForgeShell {
             Action::Editor {
                 view: EditorView::Selection,
             } => editor_context::selection(&self.workspace, cx),
+            Action::Problems {} if self.agent_checks(id, root.clone(), cx) => return,
             Action::Problems {} => {
                 let outline = &self.ui.outline;
                 let current = self.workspace.current().filter(|tab| {

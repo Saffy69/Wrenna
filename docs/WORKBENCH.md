@@ -67,7 +67,7 @@ Useful Vim motions include **h j k l**, **w b e**, **gg** and **G**. Try **v** o
 - Press **Ctrl N** for a scratch tab. Use **Save As** to create a new project-relative path such as `src/routes/day_one.rs`. Wrenna can create missing folders. Choose a visible path inside the project without parent-directory components or symbolic links. Text files must be UTF-8, at most 8 MiB, without NUL bytes.
 - If the file on disk changed since you opened it, keep the tab, save your edits under another name and compare the two copies. Save or discard modified tabs before leaving a project. Unsaved changes are held in memory.
 - From inside a foldable block, press **Ctrl Alt [** to collapse it. The caret moves to the opening line. Press **Ctrl Alt ]** there to expand it. Jumping to a line inside a folded block reveals the destination.
-- In the VS Code preset, **Ctrl L** selects a line, **Alt ↑ / ↓** moves lines, **Alt Shift ↓ / ↑** duplicates lines, **Ctrl Shift K** deletes lines and **Ctrl /** toggles comments. With multiple cursors these commands act on each selected block, combining overlapping lines. **Alt Shift F** formats JSON directly. For Rust and Go, install `rustfmt` or `gofmt` and make sure the editor can find the command on PATH.
+- In the VS Code preset, **Ctrl L** selects a line, **Alt ↑ / ↓** moves lines, **Alt Shift ↓ / ↑** duplicates lines, **Ctrl Shift K** deletes lines and **Ctrl /** toggles comments. With multiple cursors these commands act on each selected block, combining overlapping lines. **Alt Shift F** formats JSON directly. For Rust and Go, install `rustfmt` or `gofmt` and make sure the editor can find the command on PATH. TypeScript and JavaScript need [language support](#language-support).
 - **Preview** shows the outline for supported source files, renders small Markdown documents and displays supported images. The route card is specific to Sierra. **Ctrl Shift B** toggles the inspector. Switch between **Preview** and **Assistant** from its header.
 
 ### Snippets and completion
@@ -81,6 +81,42 @@ Other templates include `fn` in TypeScript, `def` in Python, `test` in Rust and 
 Completion combines templates, language keywords, nearby words and enabled extension snippets. In a project file, a matching prefix can also suggest declarations from other files, with the symbol kind, path and line number. JavaScript, TypeScript and TSX share suggestions, as do C and C++. These matches come from syntax. Check visibility and imports before using a symbol.
 
 The index stays in memory and respects the same ignore rules as file search. It uses open buffers when available, so a suggestion can reflect an unsaved change. Scans are limited to two seconds, 384 candidate files and 12 MiB of source text. Large projects may have partial results. Allow a few seconds after edits for suggestions to refresh.
+
+### Language support
+
+Wrenna checks syntax in every supported language by itself. With a language server it also finds type errors and understands the names in your code:
+
+| Language | Server | Example of how to install it |
+| --- | --- | --- |
+| Rust, in Cargo projects | [rust-analyzer](https://rust-analyzer.github.io) | `rustup component add rust-analyzer` |
+| Go | [gopls](https://go.dev/gopls/) | `go install golang.org/x/tools/gopls@latest` |
+| Python | [Pyright](https://microsoft.github.io/pyright/) | `npm install -g pyright` |
+| TypeScript and JavaScript | TypeScript 7 or newer, or [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) for older versions | `npm install -g typescript typescript-language-server` |
+
+1. Install the server if you don't have it. Wrenna looks on PATH and in common installation folders, and never downloads one. If the project has TypeScript 7 in `node_modules`, Wrenna uses that one.
+2. Open a file from the project and choose **Set up Rust support**, or the same for another language, in the status bar. **Language Support** in the command palette opens the same sheet.
+3. Read the note and choose **Trust this project and turn on**. Language servers can run code from the project, such as build scripts, macros or its own compiler, and may download dependencies. Wrenna remembers the choice for this project on this device. It applies to all of its languages.
+
+| Action | VS Code preset | Vim, Normal mode |
+| --- | --- | --- |
+| Show documentation | Hold the pointer over a name, or Ctrl I | K |
+| Go to definition | F12, or Ctrl click | gd |
+| Find references | Shift F12 | gr |
+| Rename symbol | F2 | F2 |
+| Quick fix | Ctrl . | Ctrl . |
+| Show or hide inlay hints | Ctrl Alt I | Ctrl Alt I |
+
+- **Problems** lists the whole project for Rust and Go, and open files for Python, TypeScript and JavaScript. Files with errors come first. Select a problem to go to it, or hold the pointer over the underlined code to read the full message. Rust type errors update when you save. Most other problems update while you type.
+- Suggestions come from the server while you type, and accepting one adds the import it needs. If the server takes too long, Wrenna shows its own suggestions first.
+- A rename or fix that only affects the current file is applied right away. Otherwise Wrenna shows every changed line first. **Apply and save** writes the files. Tabs that already had unsaved changes get the edit too, but stay unsaved.
+- Definitions outside the project, for example in a standard library, open in a read-only tab. **Alt ←** returns to where you were.
+- Inlay hints show types and parameter names that aren't written in the code. **Settings** can turn them off too. Python has no inlay hints, because Pyright doesn't offer them.
+- **Alt Shift F** uses the server for TypeScript and JavaScript.
+- Python uses the environment in `.venv` or `venv`, if the project folder has one.
+
+If a project can't be loaded, for example because of a mistake in `Cargo.toml`, the status bar says so. Wrenna tries again when you save a Rust or Cargo file, or after a task, Git or the assistant changes the project. When the project folder has no `Cargo.toml`, Wrenna uses the one closest to the first Rust file you open. A project that pins a toolchain with `rust-toolchain.toml` needs the rust-analyzer component for that toolchain.
+
+The sheet also restarts the servers or turns them off. If a server stops several times in a row, Wrenna shows the reason and goes back to syntax checks.
 
 ## Project map
 

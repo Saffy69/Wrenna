@@ -104,6 +104,12 @@ impl CommandRegistry {
                 "Show or hide the bottom dock with terminal, problems and changes",
             ),
             (
+                "language.support",
+                "Language Support",
+                "Editor",
+                "Start, restart or turn off language servers for this project",
+            ),
+            (
                 "layout.toggle_split",
                 "Toggle Split Editor",
                 "Layout",

@@ -5,6 +5,7 @@ mod pointer;
 mod process;
 mod search;
 mod view;
+pub(in crate::shell) use process::{language_server, tool_path};
 
 use super::*;
 use gpui::{AppContext, Entity, Keystroke};

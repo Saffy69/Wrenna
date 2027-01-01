@@ -154,6 +154,14 @@ impl AppCore {
         Ok(())
     }
 
+    pub fn language_choice(&self, project: WorkspaceId) -> ForgeResult<Option<bool>> {
+        self.store.lock().load_language_choice(project)
+    }
+
+    pub fn set_language_choice(&self, project: WorkspaceId, allowed: bool) -> ForgeResult<()> {
+        self.store.lock().save_language_choice(project, allowed)
+    }
+
     /// Omit the local activity feature in sample and ephemeral profiles.
     pub fn disable_agent_activity(&mut self) {
         self.allow_agent_activity = false;
@@ -369,6 +377,14 @@ impl AppCore {
         config.typography.editor_font_size_px = size.clamp(11., 25.);
         config.word_wrap = word_wrap;
         config.reduce_motion = reduce_motion;
+        config.save(&self.paths.config_file)?;
+        self.config = config;
+        Ok(())
+    }
+
+    pub fn set_inlay_hints(&mut self, shown: bool) -> ForgeResult<()> {
+        let mut config = self.config.clone();
+        config.inlay_hints = shown;
         config.save(&self.paths.config_file)?;
         self.config = config;
         Ok(())
@@ -645,12 +661,14 @@ mod tests {
             core.set_editor_preferences(18., true, true)
                 .expect("editor settings");
             assert!(core.set_editor_preferences(f32::NAN, false, false).is_err());
+            core.set_inlay_hints(false).expect("editor settings");
         }
 
         let restored = AppCore::initialize(paths).expect("init 2");
         assert_eq!(restored.config().theme, "forge-daylight");
         assert_eq!(restored.config().typography.editor_font_size_px, 18.);
         assert!(restored.config().word_wrap && restored.config().reduce_motion);
+        assert!(!restored.config().inlay_hints);
         assert_eq!(
             restored.layout().active_environment,
             EnvironmentView::Editor

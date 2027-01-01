@@ -29,6 +29,7 @@ mod formatting;
 mod gutter;
 mod images;
 mod keyboard;
+mod language;
 mod map;
 mod menus;
 mod missions;
@@ -181,6 +182,10 @@ enum Sheet {
     SaveAs,
     SaveAsAndClose,
     Run,
+    LanguageSupport,
+    References,
+    Rename,
+    ReviewEdits,
     Unsaved(Option<usize>),
     GoTo,
     SearchProject,
@@ -294,6 +299,8 @@ actions!(
         NextPaletteItem,
         PrevPaletteItem,
         RunSelectedPaletteItem,
+        FindReferences,
+        RenameSymbol,
     ]
 );
 
@@ -350,6 +357,7 @@ pub struct ForgeShell {
     team: team::Team,
     parked_teams: team::Parked,
     project: project_tools::ProjectTools,
+    language: language::Language,
     first_frame_logged: bool,
     _keyboard_listener: gpui::Subscription,
 }
@@ -424,6 +432,7 @@ impl ForgeShell {
             team: team::Team::default(),
             parked_teams: Default::default(),
             project: Default::default(),
+            language: Default::default(),
             first_frame_logged: false,
             _keyboard_listener: keyboard_listener,
         };
@@ -509,6 +518,11 @@ impl ForgeShell {
         if command_id == "diagnostics.ping_task" {
             self.open(Some(Sheet::Logs));
             self.trigger_health_check(cx);
+            return;
+        }
+        if command_id == "language.support" {
+            self.open(Some(Sheet::LanguageSupport));
+            cx.notify();
             return;
         }
         if command_id == "workspace.open_current" {
@@ -608,6 +622,7 @@ impl ForgeShell {
         if self.ui.sheet == Some(Sheet::SharePrompt) {
             self.ui.models.pending = None;
         }
+        self.language.close_sheet();
         if self.ui.sheet == Some(Sheet::LiveSessions) {
             self.manager.dismiss();
             self.ui.restore_shell_focus = true;
@@ -949,6 +964,7 @@ impl Render for ForgeShell {
         self.prepare_field(window, cx);
         self.prepare_navigation(cx);
         self.prepare_outline(cx);
+        self.prepare_language(window, cx);
         let scale = u.scale;
         let mut root = col()
             .relative()
@@ -1015,6 +1031,12 @@ impl Render for ForgeShell {
                 ToggleSplitPanel => "layout.toggle_split",
             );
             root = root
+                .on_action(cx.listener(|s, _: &FindReferences, window, cx| {
+                    s.language_command("editor.references", window, cx)
+                }))
+                .on_action(cx.listener(|s, _: &RenameSymbol, window, cx| {
+                    s.language_command("editor.rename", window, cx)
+                }))
                 .on_action(cx.listener(|s, _: &menus::OpenProject, _, cx| {
                     s.open(Some(Sheet::Projects));
                     cx.notify();

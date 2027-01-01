@@ -87,6 +87,26 @@ fn shell() -> PathBuf {
 // PATH. Look for the providers' native installations without invoking a shell
 // or resolving executables from the project.
 pub(super) fn provider_cli(root: &Path, name: &str) -> Option<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    find_cli(root, &file, tool_dirs())
+}
+
+/// Language servers also come from `go install` and, as scripts, from npm.
+pub(in crate::shell) fn language_server(root: &Path, name: &str) -> Option<PathBuf> {
+    provider_cli(root, name).or_else(|| {
+        let home = std::env::home_dir()?;
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let found = find_cli(root, &file, vec![home.join("go/bin")]);
+        if found.is_some() || !cfg!(windows) {
+            return found;
+        }
+        let mut dirs = tool_dirs();
+        dirs.extend(std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm")));
+        find_cli(root, &format!("{name}.cmd"), dirs)
+    })
+}
+
+fn tool_dirs() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<_> = std::env::split_paths(&path).collect();
     if let Some(home) = std::env::home_dir() {
@@ -96,16 +116,23 @@ pub(super) fn provider_cli(root: &Path, name: &str) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     dirs.push("/opt/homebrew/bin".into());
     #[cfg(unix)]
-    dirs.push("/usr/local/bin".into());
+    dirs.extend(["/usr/local/bin", "/usr/local/go/bin"].map(PathBuf::from));
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(local).join("Microsoft/WinGet/Links"));
     }
-    find_cli(
-        root,
-        &format!("{name}{}", std::env::consts::EXE_SUFFIX),
-        dirs,
-    )
+    dirs
+}
+
+/// A Homebrew-installed script can use /usr/bin/env node even when the GUI
+/// environment does not include the Homebrew bin directory. Language servers
+/// need cargo or go in the same way.
+pub(in crate::shell) fn tool_path(root: &Path, program: &Path) -> Option<std::ffi::OsString> {
+    let outside =
+        |dir: &PathBuf| dir.is_absolute() && dir.canonicalize().is_ok_and(|p| !p.starts_with(root));
+    let dirs = tool_dirs().into_iter().filter(outside);
+    let dirs = std::iter::once(program.parent()?.to_owned()).chain(dirs);
+    std::env::join_paths(dirs).ok()
 }
 
 fn find_cli(root: &Path, file: &str, dirs: Vec<PathBuf>) -> Option<PathBuf> {
@@ -194,17 +221,8 @@ fn serve(
     }
     command.cwd(root);
     #[cfg(unix)]
-    if !interactive && let Some(bin) = program.parent() {
-        // A Homebrew-installed script can use /usr/bin/env node even when
-        // the GUI environment does not include the Homebrew bin directory.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let dirs =
-            std::iter::once(bin.to_owned()).chain(std::env::split_paths(&path).filter(|dir| {
-                dir.is_absolute() && dir.canonicalize().is_ok_and(|p| !p.starts_with(root))
-            }));
-        if let Ok(path) = std::env::join_paths(dirs) {
-            command.env("PATH", path);
-        }
+    if !interactive && let Some(path) = tool_path(root, program) {
+        command.env("PATH", path);
     }
     command.env_remove("FORGE_AI_API_KEY");
     command.env("TERM", "xterm-256color");

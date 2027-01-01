@@ -79,7 +79,7 @@ fn format_source(lang: &str, text: &str) -> io::Result<String> {
         "Go" => project_tools::quiet_command("gofmt"),
         _ => {
             return Err(io::Error::other(
-                "Formatting is available for Rust, Go and JSON.",
+                "Formatting is available for Rust, Go and JSON, and for TypeScript and JavaScript with language support.",
             ));
         }
     };
@@ -126,6 +126,12 @@ impl ForgeShell {
             return;
         };
         let lang = tab.language();
+        if !matches!(lang, "Rust" | "Go" | "JSON") && self.format_with_server(cx) {
+            return;
+        }
+        let Some(tab) = self.workspace.current() else {
+            return;
+        };
         let before = state.read(cx).text().clone();
         if before.len() > 1024 * 1024 || tab.endings == editor::Endings::Mixed {
             self.file_error("Format files up to 1 MiB with consistent line endings.");
