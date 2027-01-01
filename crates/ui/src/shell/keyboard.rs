@@ -91,6 +91,12 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("editor.delete_line", "Delete line", "ctrl-shift-k"),
     ("editor.match", "Select next match", "ctrl-d"),
     ("editor.suggest", "Suggestions", "ctrl-space"),
+    ("editor.definition", "Go to definition", "f12"),
+    ("editor.references", "Find references", "shift-f12"),
+    ("editor.rename", "Rename symbol", "f2"),
+    ("editor.fix", "Quick fix", "ctrl-."),
+    ("editor.hover", "Show documentation", "ctrl-i"),
+    ("editor.hints", "Toggle inlay hints", "ctrl-alt-i"),
     ("editor.wrap", "Wrap long lines", "alt-z"),
     ("editor.undo", "Undo", "ctrl-z"),
     ("editor.redo", "Redo", "ctrl-y"),
@@ -175,14 +181,13 @@ pub(super) fn display(chord: &str, os: OperatingSystem) -> String {
         .unwrap_or_else(|_| chord.to_owned())
 }
 
+fn function_key(key: &Keystroke) -> Option<u8> {
+    key.key.strip_prefix('f')?.parse().ok()
+}
+
 fn supported(key: &Keystroke) -> bool {
     let modifiers = &key.modifiers;
-    let function = key
-        .key
-        .strip_prefix('f')
-        .and_then(|s| s.parse::<u8>().ok())
-        .is_some_and(|n| (2..=24).contains(&n) && n != 11);
-    function
+    function_key(key).is_some_and(|n| (2..=24).contains(&n) && n != 11)
         || ((modifiers.control || modifiers.platform || (modifiers.alt && modifiers.shift))
             && (key.key.chars().count() == 1
                 || matches!(
@@ -278,7 +283,7 @@ fn normalized_chord(key: &Keystroke, os: OperatingSystem) -> String {
 
 fn editor_binding(key: &Keystroke, os: OperatingSystem, preset: Keymap) -> Option<&'static str> {
     let m = key.modifiers;
-    if !m.control && !m.platform && !m.alt {
+    if !m.control && !m.platform && !m.alt && function_key(key).is_none() {
         return None;
     }
     if native_modifier(key, os) {
@@ -541,6 +546,8 @@ impl ForgeShell {
             "editor.comment" => self.edit_action("/", window, cx),
             "editor.match" => self.edit_action("d", window, cx),
             "editor.suggest" => self.edit_action("space", window, cx),
+            "editor.definition" | "editor.references" | "editor.rename" | "editor.fix"
+            | "editor.hover" | "editor.hints" => self.language_command(id, window, cx),
             "editor.wrap" => self.toggle_wrap(),
             "editor.undo" => window.dispatch_action(Box::new(Undo), cx),
             "editor.redo" => window.dispatch_action(Box::new(Redo), cx),

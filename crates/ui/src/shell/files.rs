@@ -163,6 +163,37 @@ pub(super) struct SearchHit {
     pub highlight: std::ops::Range<usize>,
 }
 
+impl SearchHit {
+    pub fn reference(found: &forge_lsp::Reference) -> Self {
+        let text = found.line.trim_start();
+        let cut = found.line.len() - text.len();
+        let range = found.range;
+        let byte = |column: u32| {
+            let mut chars = found.line.char_indices();
+            let at = chars
+                .nth(column as usize)
+                .map_or(found.line.len(), |(i, _)| i);
+            at.saturating_sub(cut)
+        };
+        let end = if range.end.line == range.start.line {
+            byte(range.end.character)
+        } else {
+            text.len()
+        };
+        let start = byte(range.start.character);
+        // A minified file can have everything on one line.
+        let from = text.floor_char_boundary(start.saturating_sub(60));
+        let from = if start > 90 { from } else { 0 };
+        let to = text.ceil_char_boundary((end + 200).min(text.len()));
+        Self {
+            path: found.path.clone(),
+            position: range.start,
+            excerpt: text[from..to].to_owned(),
+            highlight: start - from..end.max(start) - from,
+        }
+    }
+}
+
 /// Search lowercased text, then return *original* byte boundaries. Unicode
 /// lowercasing can change both the byte length and the character count.
 fn match_range(line: &str, query: &str) -> Option<std::ops::Range<usize>> {
@@ -437,6 +468,20 @@ impl ForgeShell {
         }
     }
 
+    /// Write a file of the project that is open, but not necessarily visible.
+    pub(super) fn save_tab(&mut self, index: usize, cx: &App) -> io::Result<()> {
+        let tab = &mut self.workspace.tabs[index];
+        if let (Some(root), Some(state)) = (&self.workspace.root, &tab.state) {
+            let snapshot = state.read(cx).text().clone();
+            let text = tab.endings.encode(snapshot.to_string());
+            write_file(root, &tab.path, Some(&tab.body), &text)?;
+            tab.saved_as(snapshot, text);
+            self.workspace.written.push(tab.path.clone());
+            self.workspace.symbols.invalidate();
+        }
+        Ok(())
+    }
+
     pub(super) fn save_file(&mut self, new: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.project.writing_git() {
             let message = "Wait for the current project change to finish before saving this file.";
@@ -502,18 +547,17 @@ impl ForgeShell {
             return;
         }
         let tab = &mut self.workspace.tabs[i];
-        tab.gutter.invalidate();
-        tab.dirty = false;
-        tab.saved = Some(snapshot);
-        tab.endings = tab.endings.after_save(&text);
-        tab.body = text;
+        tab.saved_as(snapshot, text);
         self.workspace.symbols.invalidate();
         if root.is_some() {
             tab.scratch = false;
+            tab.outside = false;
+            self.workspace.written.push(path.clone());
             let old_language = tab.language();
             tab.path = path;
             if old_language != tab.language() {
                 tab.update_language(cx);
+                self.language.marks_dropped(tab.id);
                 self.ui.outline.dirty = true;
             }
             if self.workspace.guide.is_some() && tab.path == Path::new("sierra.json") {

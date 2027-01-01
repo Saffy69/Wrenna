@@ -39,7 +39,7 @@ fn keywords(lang: &str) -> &'static str {
         _ => "",
     }
 }
-fn snippet_items<'a>(
+pub(super) fn snippet_items<'a>(
     text: &Rope,
     cursor: usize,
     prefix: &str,
@@ -319,21 +319,15 @@ impl ForgeShell {
             self.workspace.symbols.invalidate();
         }
         let index = self.workspace.current_index();
+        if key == "space" && index < self.workspace.tabs.len() {
+            return self.suggest(index, cx);
+        }
         let Some(tab) = self.workspace.tabs.get_mut(index) else {
             return;
         };
         let Some(state) = &tab.state else { return };
         let lang = tab.language();
         state.update(cx, |v, cx| match key {
-            "space" => complete(
-                v,
-                lang,
-                self.ui.extensions.registry(),
-                (!tab.scratch).then_some((&self.workspace.symbols, tab.path.as_path())),
-                &mut tab.snippets,
-                false,
-                cx,
-            ),
             "all_matches" => {
                 let matches = occurrences(
                     &v.value(),

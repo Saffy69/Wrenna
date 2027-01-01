@@ -640,6 +640,7 @@ impl ForgeShell {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
+                let mut marks = None;
                 let nav = &mut s.ui.navigator;
                 nav.loading = false;
                 match result {
@@ -647,14 +648,7 @@ impl ForgeShell {
                         if sheet == Sheet::Symbols
                             && let Some((_, state)) = current
                         {
-                            state.update(cx, |v, cx| {
-                                let text = v.text().clone();
-                                if let Some(set) = v.diagnostics_mut() {
-                                    set.reset(&text);
-                                    set.extend(diagnostics);
-                                    cx.notify();
-                                }
-                            });
+                            marks = Some((state, diagnostics));
                         }
                         nav.message = if entries.is_empty() {
                             if sheet == Sheet::Symbols {
@@ -671,6 +665,9 @@ impl ForgeShell {
                         nav.filter(&s.ui.draft);
                     }
                     Err(e) => nav.message = e,
+                }
+                if let Some((state, diagnostics)) = marks {
+                    s.set_syntax_marks(&state, diagnostics);
                 }
                 cx.notify();
             });
@@ -761,18 +758,12 @@ impl ForgeShell {
                 match result {
                     Ok((items, diagnostics)) => {
                         outline.entries = items;
-                        state.update(cx, |v, cx| {
-                            let text = v.text().clone();
-                            if let Some(set) = v.diagnostics_mut() {
-                                set.reset(&text);
-                                set.extend(diagnostics);
-                                cx.notify();
-                            }
-                        });
+                        s.set_syntax_marks(&state, diagnostics);
                     }
                     Err(e) => {
                         outline.entries.clear();
                         outline.message = Some(e);
+                        s.set_syntax_marks(&state, vec![]);
                     }
                 }
                 cx.notify();
@@ -781,7 +772,21 @@ impl ForgeShell {
         .detach();
     }
 
+    fn set_syntax_marks(
+        &mut self,
+        state: &gpui::Entity<gpui_component::input::EditorState>,
+        marks: Vec<Diagnostic>,
+    ) {
+        let mut tabs = self.workspace.tabs.iter();
+        if let Some(tab) = tabs.find(|t| t.state.as_ref() == Some(state)) {
+            self.language.set_syntax(tab, marks);
+        }
+    }
+
     pub(super) fn check_status(&self, u: &Ui) -> (&'static str, String, Hsla) {
+        if let Some(status) = self.language_status(u) {
+            return status;
+        }
         let outline = &self.ui.outline;
         if outline.editor.is_none() || outline.message.is_some() {
             return ("info", "Workspace".into(), u.text_secondary);

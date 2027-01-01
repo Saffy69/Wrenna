@@ -20,24 +20,32 @@ enum ChoiceAction {
     Open(Sheet),
     Jump(lsp_types::Position),
     Problem(lsp_types::Position),
-    Match(PathBuf, lsp_types::Position),
+    /// A search result by its index.
+    Match(usize),
 }
 impl ForgeShell {
     fn choices(&self, cx: &App) -> Vec<Choice> {
-        if self.ui.sheet == Some(SearchProject) {
-            return self
-                .ui
-                .search
-                .results
-                .iter()
-                .map(|hit| Choice {
+        if matches!(self.ui.sheet, Some(SearchProject | References)) {
+            let filter = if self.ui.sheet == Some(References) {
+                self.ui.draft.trim().to_lowercase()
+            } else {
+                String::new()
+            };
+            let hits = self.ui.search.results.iter().enumerate();
+            return hits
+                .filter(|(_, hit)| {
+                    filter.is_empty()
+                        || hit.excerpt.to_lowercase().contains(&filter)
+                        || hit.path.to_string_lossy().to_lowercase().contains(&filter)
+                })
+                .map(|(i, hit)| Choice {
                     label: hit.path.display().to_string(),
                     detail: format!(
                         "Ln {}, Col {}",
                         hit.position.line + 1,
                         hit.position.character + 1
                     ),
-                    action: ChoiceAction::Match(hit.path.clone(), hit.position),
+                    action: ChoiceAction::Match(i),
                 })
                 .collect();
         }
@@ -70,6 +78,7 @@ impl ForgeShell {
                     detail: match (t.dirty, t.scratch, i == self.workspace.current_index()) {
                         (true, true, _) => "Unsaved scratch",
                         (true, _, _) => "Modified",
+                        (_, true, _) if t.outside => "Outside this project",
                         (_, true, _) => "Scratch tab",
                         (_, _, true) => "Current tab",
                         _ => "Open tab",
@@ -226,6 +235,10 @@ impl ForgeShell {
                     "editor.goto" => "go to line column",
                     "editor.match" => "select next occurrence",
                     "editor.suggest" => "completion snippets",
+                    "editor.definition" => "jump declaration",
+                    "editor.references" => "usages",
+                    "editor.fix" => "code actions refactor import",
+                    "editor.hover" => "hover type",
                     "editor.wrap" => "soft wrap word wrap",
                     _ => "",
                 };
@@ -298,6 +311,7 @@ impl ForgeShell {
         let Some(choice) = self.choices(cx).into_iter().nth(i) else {
             return;
         };
+        let mut hits = std::mem::take(&mut self.ui.search.results);
         self.open(None);
         match choice.action {
             ChoiceAction::Command(cmd) => self.run_command(&cmd, cx),
@@ -332,10 +346,9 @@ impl ForgeShell {
             ChoiceAction::Open(Hub) => self.show_hub(cx),
             ChoiceAction::Open(sheet @ (Branch | Commit)) => self.start_git_review(sheet, cx),
             ChoiceAction::Open(sheet) => self.open(Some(sheet)),
-            ChoiceAction::Match(path, position) => {
-                self.workspace.select(&path, false);
-                self.ui.jump = Some((position.line, position.character));
-                self.run_command("env.editor", cx);
+            ChoiceAction::Match(i) => {
+                let hit = hits.swap_remove(i);
+                self.show_place(&hit.path, Some(hit.position), cx);
             }
             ChoiceAction::Problem(pos) | ChoiceAction::Jump(pos) => {
                 self.ui.jump = Some((pos.line, pos.character));
@@ -403,9 +416,10 @@ impl ForgeShell {
             }
             ChoiceAction::Quick(i) => u.mark(tools::ACTIONS[*i].0, 18., tint).into_any_element(),
             ChoiceAction::Sierra => img("sierra.svg").size(u.p(20.)).into_any_element(),
-            ChoiceAction::File(path) | ChoiceAction::Match(path, _) => {
-                u.document(path, 20.).into_any_element()
-            }
+            ChoiceAction::File(path) => u.document(path, 20.).into_any_element(),
+            ChoiceAction::Match(i) => u
+                .document(&self.ui.search.results[*i].path, 20.)
+                .into_any_element(),
             ChoiceAction::Tab(index) => u
                 .document(&self.workspace.tabs[*index].path, 20.)
                 .into_any_element(),
@@ -434,7 +448,9 @@ impl ForgeShell {
                     }),
             );
         let mut lines = col().flex_1().gap(u.p(3.)).child(label);
-        if let Some(hit) = self.ui.search.results.get(i) {
+        if let ChoiceAction::Match(hit) = choice.action
+            && let Some(hit) = self.ui.search.results.get(hit)
+        {
             let snippet = StyledText::new(hit.excerpt.clone()).with_highlights([(
                 hit.highlight.clone(),
                 gpui::HighlightStyle {
@@ -495,6 +511,9 @@ impl ForgeShell {
             SearchProject if self.ui.search.busy => "Searching saved project files…",
             SearchProject if self.ui.search.completed => "No matches in saved files",
             SearchProject => "Press Enter to search saved files in this project",
+            References if self.ui.search.busy => "Finding references…",
+            References if self.ui.search.results.is_empty() => "No references",
+            References => "No matching references",
             Palette if !self.ui.navigator.loading => "No matching commands or files",
             Tabs if self.workspace.tabs.is_empty() => "No open tabs",
             Tabs => "No matching tabs",
@@ -506,6 +525,7 @@ impl ForgeShell {
         let options = self.choices(cx);
         let count = options.len();
         let search = sheet == SearchProject;
+        let excerpts = search || sheet == References;
         let start_search = search && count == 0;
         let field = row()
             .flex_none()
@@ -555,13 +575,18 @@ impl ForgeShell {
             .pr(u.p(20.))
             .gap(u.p(4.))
             .flex_none();
-        for (mode, title, chord) in [
+        let kinds = [
             (Palette, "All", "ctrl-k"),
             (Files, "Files", "ctrl-p"),
             (Tabs, "Tabs", "ctrl-shift-e"),
             (Symbols, "Symbols", "ctrl-shift-o"),
             (SearchProject, "In files", "ctrl-shift-f"),
-        ] {
+        ];
+        // References belong to one place in the code. They aren't a mode.
+        if sheet == References {
+            modes = modes.child(u.sub(sheet.title()).pl(u.p(5.)));
+        }
+        for (mode, title, chord) in kinds.into_iter().filter(|_| sheet != References) {
             let on = mode == sheet;
             let tip = format!(
                 "{}  ·  {}",
@@ -618,9 +643,9 @@ impl ForgeShell {
                     ),
             );
         } else {
-            let height = if search { 60. } else { 41. } * u.type_scale.max(1.);
+            let height = if excerpts { 60. } else { 41. } * u.type_scale.max(1.);
             let rows = (((u.height - 260.) / height).floor() as usize)
-                .clamp(3, if search { 7 } else { 9 })
+                .clamp(3, if excerpts { 7 } else { 9 })
                 .min(count);
             let style = u.clone();
             let scroll = &self.ui.picker_scroll;
@@ -704,6 +729,7 @@ fn command_icon(id: &str) -> &'static str {
         "theme.toggle" | "theme.toggle_glass" => "appearance",
         "workspace.open_current" => "folder",
         "diagnostics.ping_task" => "pulse",
+        "language.support" => "bug",
         _ => "split",
     }
 }

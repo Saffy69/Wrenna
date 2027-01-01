@@ -1,6 +1,6 @@
 use super::*;
 mod activity;
-mod agent;
+pub(super) mod agent;
 mod conversation;
 mod models;
 pub(super) use models::Setup;

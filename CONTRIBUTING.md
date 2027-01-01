@@ -51,6 +51,7 @@ Sierra stores a copy in a separate [example profile](docs/INSTALL.md#keep-your-d
 | Project state, commands and GitHub profile | [app-core](crates/app-core) |
 | Editor, views, shortcuts and project tools | [ui](crates/ui/src/shell) |
 | Models and proposed edits | [assistant](crates/assistant) |
+| Language server client | [lsp](crates/lsp) |
 | Local history and live transport | [sessions](crates/sessions) · [live](crates/live) |
 | Preferences, databases and keychain integration | [storage](crates/storage) |
 | Pack validation and downloads | [extensions crate](crates/extensions) · [catalog](extensions) |

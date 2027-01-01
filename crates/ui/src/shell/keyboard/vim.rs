@@ -515,6 +515,17 @@ impl ForgeShell {
             return true;
         }
         if let Some(c) = symbol(key) {
+            let command = match (vim.operator, c) {
+                (Some('g'), 'd') => Some("editor.definition"),
+                (Some('g'), 'r') => Some("editor.references"),
+                (None, 'K') => Some("editor.hover"),
+                _ => None,
+            };
+            if let Some(id) = command {
+                vim.normal();
+                self.language_command(id, window, cx);
+                return true;
+            }
             state.update(cx, |v, cx| vim.edit(c, v, window, cx));
             return true;
         }

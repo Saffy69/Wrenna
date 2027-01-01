@@ -116,12 +116,18 @@ pub(super) struct Tab {
     /// must never cross that boundary, even if both files contain equal text.
     pub id: uuid::Uuid,
     pub path: PathBuf,
+    /// Counts the edits since the buffer was created.
+    pub revision: u64,
     pub body: String,
     pub endings: Endings,
     pub saved: Option<Rope>,
     pub gutter: gutter::Gutter,
     pub snippets: snippets::Session,
+    /// Not a file of the project.
     pub scratch: bool,
+    /// A read-only copy of a file elsewhere, which the path points to. It's
+    /// also a scratch tab.
+    pub outside: bool,
     pub state: Option<Entity<EditorState>>,
     pub dirty: bool,
     pub surface: Surface,
@@ -194,38 +200,33 @@ impl Tab {
             }
         })
         .detach();
-        cx.subscribe(&state, |s, state, e: &InputEditsEvent, cx| {
-            if let Some(tab) = s
-                .workspace
-                .tabs
-                .iter_mut()
-                .find(|t| t.state.as_ref() == Some(&state))
-            {
-                // Rope snapshots share storage. Different lengths compare in O(1).
-                s.ui.outline.dirty = true;
-                s.workspace.symbols.invalidate();
-                tab.gutter.changed = true;
-                let lang = tab.language();
-                state.update(cx, |v, cx| {
-                    if tab.snippets.changed(v, lang, e, cx) {
-                        edit_actions::complete(
-                            v,
-                            lang,
-                            s.ui.extensions.registry(),
-                            (!tab.scratch).then_some((&s.workspace.symbols, tab.path.as_path())),
-                            &mut tab.snippets,
-                            true,
-                            cx,
-                        );
+        cx.subscribe_in(
+            &state,
+            window,
+            |s, state, e: &InputEditsEvent, window, cx| {
+                let mut tabs = s.workspace.tabs.iter();
+                if let Some(index) = tabs.position(|t| t.state.as_ref() == Some(state)) {
+                    let tab = &mut s.workspace.tabs[index];
+                    // Rope snapshots share storage. Different lengths compare in O(1).
+                    s.ui.outline.dirty = true;
+                    s.workspace.symbols.invalidate();
+                    tab.gutter.changed = true;
+                    tab.revision += 1;
+                    s.language.edited(tab, e);
+                    let lang = tab.language();
+                    let edited = state.update(cx, |v, cx| tab.snippets.changed(v, lang, e, cx));
+                    tab.dirty = tab.saved.as_ref() != Some(state.read(cx).text());
+                    match edited {
+                        snippets::Edited::Typed(c, local) => s.suggest_typed(index, c, local, cx),
+                        snippets::Edited::Accepted(item) => {
+                            s.suggestion_accepted(index, item, window, cx);
+                        }
+                        snippets::Edited::Other => s.language.drop_suggestions(),
                     }
-                });
-                let dirty = tab.saved.as_ref() != Some(state.read(cx).text());
-                if tab.dirty != dirty {
-                    tab.dirty = dirty;
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        })
+            },
+        )
         .detach();
         self.gutter = gutter::Gutter::new(state.update(cx, |v, cx| {
             v.create_gutter_decorations_collection(vec![], cx)
@@ -243,12 +244,14 @@ impl Tab {
         Self {
             id: uuid::Uuid::new_v4(),
             path,
+            revision: 0,
             endings: Endings::detect(&body),
             saved: None,
             gutter: Default::default(),
             snippets: Default::default(),
             body,
             scratch: false,
+            outside: false,
             dirty: false,
             surface: Surface::Text,
             wrap: false,
@@ -264,6 +267,36 @@ impl Tab {
             return Ok(tab);
         }
         Ok(Self::file(path.to_owned(), preview(root, path)?))
+    }
+
+    /// The user gets here through the code, so the file can be anywhere.
+    fn outside(path: &Path) -> Self {
+        let text = || {
+            let size = fs::metadata(path)?.len();
+            if size > files::MAX_BYTES {
+                return Err(std::io::Error::other("This file is too large."));
+            }
+            fs::read_to_string(path)
+        };
+        let (body, surface) = match text() {
+            Ok(body) => (body, Surface::Text),
+            Err(error) => (String::new(), Surface::Unavailable(error.to_string())),
+        };
+        Self {
+            scratch: true,
+            outside: true,
+            surface,
+            ..Self::file(path.to_owned(), body)
+        }
+    }
+
+    /// The file on disk now has this text.
+    pub fn saved_as(&mut self, snapshot: Rope, text: String) {
+        self.gutter.invalidate();
+        self.dirty = false;
+        self.saved = Some(snapshot);
+        self.endings = self.endings.after_save(&text);
+        self.body = text;
     }
 
     pub fn image(&self) -> Option<&images::ImageTab> {
@@ -282,6 +315,7 @@ impl Tab {
     }
     pub fn description(&self) -> String {
         let status = match (self.scratch, self.dirty) {
+            (true, _) if self.outside => "  ·  Outside this project",
             (true, _) => "  ·  Scratch tab",
             (_, true) => "  ·  Modified",
             _ => "",
@@ -328,6 +362,10 @@ pub(super) struct Workspace {
     pub guide: Option<String>,
     pub tabs: Vec<Tab>,
     pub symbols: navigation::ProjectSymbols,
+    /// Files saved since the language server last heard about it.
+    pub written: Vec<PathBuf>,
+    /// Something else, such as Git or a task, may have changed files.
+    pub refreshed: bool,
     primary: usize,
     secondary: Option<usize>,
     focused: Pane,
@@ -335,8 +373,15 @@ pub(super) struct Workspace {
     pub tree_scroll: gpui::UniformListScrollHandle,
     tab_scroll: [gpui::ScrollHandle; 2],
     pane_widths: [std::cell::Cell<Pixels>; 2],
-    back: Vec<usize>,
-    forward: Vec<usize>,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+}
+
+/// A step of the Back and Forward buttons.
+struct Place {
+    tab: usize,
+    /// For a jump within one file. Otherwise the tab knows its own position.
+    at: Option<(u32, u32)>,
 }
 impl Workspace {
     pub fn from_core(core: &Mutex<AppCore>) -> Self {
@@ -396,6 +441,8 @@ impl Workspace {
             expanded: HashSet::from([PathBuf::new()]),
             tabs: vec![],
             symbols: Default::default(),
+            written: vec![],
+            refreshed: false,
             primary: 0,
             secondary: None,
             focused: Pane::Left,
@@ -543,6 +590,9 @@ impl Workspace {
             Pane::Right => self.secondary.unwrap_or(self.primary),
         }
     }
+    pub fn visible(&self, index: usize) -> bool {
+        index == self.primary || Some(index) == self.secondary
+    }
     pub fn current_index(&self) -> usize {
         self.index(self.focused)
     }
@@ -559,7 +609,7 @@ impl Workspace {
             .filter(|(i, t)| *i != index && t.path.file_name() == tab.path.file_name())
             .map(|(_, t)| t);
         let first = others.next()?;
-        if tab.scratch {
+        if tab.scratch && !tab.outside {
             return Some(format!("Scratch {}", index + 1));
         }
         let parent = tab.path.parent()?;
@@ -592,31 +642,71 @@ impl Workspace {
     }
     pub fn can_navigate(&self, back: bool) -> bool {
         let stack = if back { &self.back } else { &self.forward };
-        stack.iter().any(|i| *i != self.current_index())
+        let current = self.current_index();
+        stack
+            .iter()
+            .any(|place| place.tab != current || place.at.is_some())
     }
-    pub fn navigate(&mut self, back: bool) {
+    /// `here` is the cursor. Returns where it should go, if that isn't up to
+    /// the tab.
+    pub fn navigate(&mut self, back: bool, here: Option<(u32, u32)>) -> Option<(u32, u32)> {
         let current = self.current_index();
         let (from, to) = if back {
             (&mut self.back, &mut self.forward)
         } else {
             (&mut self.forward, &mut self.back)
         };
-        while let Some(index) = from.pop() {
-            if index != current {
-                to.push(current);
-                self.activate(index);
-                break;
+        while let Some(Place { tab, at }) = from.pop() {
+            if tab != current || (at.is_some() && at != here) {
+                to.push(Place {
+                    tab: current,
+                    at: at.and(here),
+                });
+                self.activate(tab);
+                return at;
             }
+        }
+        None
+    }
+    fn remember(&mut self, at: Option<(u32, u32)>) {
+        if self.back.len() == 100 {
+            self.back.remove(0);
+        }
+        self.back.push(Place {
+            tab: self.current_index(),
+            at,
+        });
+        self.forward.clear();
+    }
+    /// Open what a name in the code refers to. An absolute path is outside
+    /// the project. `here` is the cursor, for the way back.
+    pub fn show(&mut self, path: &Path, here: Option<(u32, u32)>) {
+        // Libraries can be where the project doesn't look, such as in `.venv`
+        // or behind the links that pnpm makes.
+        let library = self
+            .root
+            .as_deref()
+            .filter(|root| path.is_relative() && checked_file(root, path).is_err())
+            .map(|root| root.join(path));
+        let path = library.as_deref().unwrap_or(path);
+        let found = self
+            .tabs
+            .iter()
+            .position(|t| t.path == path && (!t.scratch || t.outside));
+        match found {
+            Some(index) if index == self.current_index() => self.remember(here),
+            Some(index) => self.select_tab(index),
+            None if path.is_absolute() => {
+                self.tabs.push(Tab::outside(path));
+                self.select_tab(self.tabs.len() - 1);
+            }
+            None => self.select(path, false),
         }
     }
     pub fn select_tab(&mut self, index: usize) {
         let current = self.current_index();
         if current != index && current < self.tabs.len() && index < self.tabs.len() {
-            if self.back.len() == 100 {
-                self.back.remove(0);
-            }
-            self.back.push(current);
-            self.forward.clear();
+            self.remember(None);
         }
         self.activate(index);
     }
@@ -653,6 +743,7 @@ impl Workspace {
     }
     pub fn refresh_after_git(&mut self) {
         self.symbols.clear();
+        self.refreshed = true;
         let Some(root) = self.root.as_ref() else {
             return;
         };
@@ -825,10 +916,10 @@ impl Workspace {
             }
             self.tabs.remove(i);
             for stack in [&mut self.back, &mut self.forward] {
-                stack.retain(|n| *n != i);
-                for n in stack {
-                    if *n > i {
-                        *n -= 1;
+                stack.retain(|place| place.tab != i);
+                for place in stack {
+                    if place.tab > i {
+                        place.tab -= 1;
                     }
                 }
             }
@@ -1366,6 +1457,8 @@ impl ForgeShell {
                 .pl(u.p(if small { 4. } else { 15. }))
                 .child(
                     Editor::new(state)
+                        .when_some(self.language.context_menu(tab, state), Editor::context_menu)
+                        .readonly(tab.outside)
                         .appearance(false)
                         .bordered(false)
                         .aria_label(tab.name())
@@ -1471,9 +1564,9 @@ mod tests {
         ws.select(path, false);
         assert!(ws.expanded.contains(Path::new("docs")));
         assert_eq!(ws.tabs.len(), 2);
-        ws.navigate(true);
+        ws.navigate(true, None);
         ws.select(Path::new("docs"), true);
-        ws.navigate(false);
+        ws.navigate(false, None);
         assert!(ws.expanded.contains(Path::new("docs")));
         let restored = Workspace::new(Some(root), Some(ws.selection()));
         assert!(restored.rows().contains(&(3, path.to_owned(), false)));
@@ -1637,7 +1730,7 @@ mod tests {
         );
         assert!(ws.selection().right.is_none());
         assert_eq!(ws.selection().left.as_deref(), Some(Path::new("main.rs")));
-        ws.navigate(true);
+        ws.navigate(true, None);
         assert_eq!(ws.current().unwrap().body, "first");
         ws.select(Path::new("main.rs"), false);
         assert_eq!(ws.current_index(), 0);
@@ -1646,6 +1739,54 @@ mod tests {
             "original"
         );
         assert_eq!(root.read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn back_returns_to_the_place_a_jump_was_made_from() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let project = root.join("project");
+        fs::create_dir(&project).unwrap();
+        for path in ["project/a.rs", "project/b.rs", "library.rs"] {
+            fs::write(root.join(path), "text").unwrap();
+        }
+        let mut ws = Workspace::new(Some(project), None);
+        ws.select(Path::new("a.rs"), false);
+        let open = |ws: &Workspace| ws.current().unwrap().path.clone();
+        ws.show(Path::new("a.rs"), Some((1, 2)));
+        ws.show(Path::new("b.rs"), Some((5, 0)));
+        ws.show(&root.join("library.rs"), Some((7, 0)));
+        let library = ws.current().unwrap();
+        assert!(library.scratch && library.outside && library.body == "text");
+        assert!(ws.selection().left.is_none());
+        assert_eq!(ws.navigate(true, None), None);
+        assert_eq!(open(&ws), Path::new("b.rs"));
+        assert_eq!(ws.navigate(true, None), None);
+        assert_eq!(open(&ws), Path::new("a.rs"));
+        assert_eq!(ws.navigate(true, Some((5, 0))), Some((1, 2)));
+        assert_eq!(ws.navigate(false, Some((1, 2))), Some((5, 0)));
+        assert_eq!(ws.navigate(false, None), None);
+        assert_eq!(open(&ws), Path::new("b.rs"));
+        // The same file again, instead of a second copy.
+        ws.show(&root.join("library.rs"), None);
+        assert_eq!(ws.tabs.iter().filter(|tab| tab.outside).count(), 1);
+    }
+
+    #[test]
+    fn a_library_in_a_hidden_folder_opens_read_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".venv")).unwrap();
+        fs::write(root.join(".venv/lib.py"), "text").unwrap();
+        fs::write(root.join("main.py"), "").unwrap();
+        let mut ws = Workspace::new(Some(root.clone()), None);
+        for path in [".venv/lib.py", "main.py", ".venv/lib.py"] {
+            ws.show(Path::new(path), None);
+        }
+        let library = ws.current().unwrap();
+        assert!(library.outside && library.body == "text");
+        assert_eq!(library.path, root.join(".venv/lib.py"));
+        assert_eq!(ws.tabs.iter().filter(|tab| tab.outside).count(), 1);
     }
 
     #[test]

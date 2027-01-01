@@ -130,6 +130,8 @@ pub struct ForgeConfig {
     pub reduce_motion: bool,
     #[serde(default)]
     pub word_wrap: bool,
+    #[serde(default = "default_inlay_hints")]
+    pub inlay_hints: bool,
     pub typography: TypographyConfig,
     pub default_layout: LayoutPreset,
     pub keybindings: Vec<KeybindingEntry>,
@@ -141,6 +143,10 @@ fn default_glass_mode() -> bool {
     false
 }
 
+fn default_inlay_hints() -> bool {
+    true
+}
+
 impl Default for ForgeConfig {
     fn default() -> Self {
         Self {
@@ -148,6 +154,7 @@ impl Default for ForgeConfig {
             glass_mode: false,
             reduce_motion: false,
             word_wrap: false,
+            inlay_hints: true,
             typography: TypographyConfig::default(),
             default_layout: LayoutPreset::EditorPreview,
             keyboard: KeyboardPreferences::default(),
@@ -308,7 +315,8 @@ mod tests {
         let previous = toml::to_string(&cfg)
             .unwrap()
             .replace("reduce_motion = false", "")
-            .replace("word_wrap = false", "");
+            .replace("word_wrap = false", "")
+            .replace("inlay_hints = true", "");
         let previous = previous.split("[keyboard]").next().unwrap();
         assert_eq!(toml::from_str::<ForgeConfig>(previous).unwrap(), cfg);
     }

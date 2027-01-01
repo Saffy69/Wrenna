@@ -8,6 +8,7 @@ members = [
     "crates/storage",
     "crates/sessions",
     "crates/live",
+    "crates/lsp",
     "crates/telemetry",
     "crates/app-core",
     "crates/ui",
@@ -45,6 +46,7 @@ forge-extensions = { path = "crates/extensions" }
 forge-storage = { path = "crates/storage" }
 forge-sessions = { path = "crates/sessions" }
 forge-live = { path = "crates/live" }
+forge-lsp = { path = "crates/lsp" }
 forge-telemetry = { path = "crates/telemetry" }
 forge-app-core = { path = "crates/app-core" }
 forge-ui = { path = "crates/ui" }

@@ -8,7 +8,10 @@ use gpui_component::input::{Input, InputEvent, InputState};
 
 impl Sheet {
     pub(super) fn is_picker(self) -> bool {
-        matches!(self, Palette | Tabs | Files | Symbols | SearchProject)
+        matches!(
+            self,
+            Palette | Tabs | Files | Symbols | SearchProject | References
+        )
     }
 
     fn title(self) -> &'static str {
@@ -22,6 +25,10 @@ impl Sheet {
             Shortcuts => "Keyboard shortcuts",
             Symbols => "Symbols and syntax errors",
             Run => "Run shell command",
+            LanguageSupport => "Language support",
+            References => "References",
+            Rename => "Rename symbol",
+            ReviewEdits => "Review edits",
             SaveAs => "Save as a new file",
             SaveAsAndClose => "Save and close tab",
             Unsaved(_) => "Unsaved changes",
@@ -63,9 +70,11 @@ impl Sheet {
             Shortcuts => "command",
             Symbols => "editor",
             Run => "log",
+            LanguageSupport => "bug",
+            Rename | ReviewEdits => "compose",
             SaveAs | SaveAsAndClose => "save",
             Unsaved(_) => "warning",
-            GoTo | SearchProject | Palette => "search",
+            GoTo | SearchProject | References | Palette => "search",
             Projects | ProjectPath => "open",
             NewMission | EditMission(_) | Missions => "circle",
             Notifications => "bell",
@@ -95,6 +104,8 @@ impl Sheet {
             SaveAs | SaveAsAndClose => Some("Project path, e.g. src/lib.rs"),
             GoTo => Some("Line or line:column"),
             SearchProject => Some("Search file contents and press Enter"),
+            References => Some("Filter by file or code…"),
+            Rename => Some("New name"),
             Palette => Some("Type a command or file name…"),
             NewMission | EditMission(_) => Some("What should happen next?"),
             NewFile => Some("File name"),
@@ -169,7 +180,13 @@ impl ForgeShell {
         .detach();
         input.update(cx, |v, cx| {
             let end = v.text().len();
-            v.set_selected_range(end..end, cx);
+            // Typing replaces the old name.
+            let start = if self.ui.sheet == Some(Rename) {
+                0
+            } else {
+                end
+            };
+            v.set_selected_range(start..end, cx);
             v.focus(window, cx);
         });
         self.ui.field = Some(input);
@@ -184,7 +201,7 @@ impl ForgeShell {
         let Some(sheet) = self.ui.sheet else {
             return;
         };
-        if matches!(sheet, Palette | Tabs | Files | Symbols)
+        if matches!(sheet, Palette | Tabs | Files | Symbols | References)
             || (sheet == SearchProject && !self.ui.search.results.is_empty())
         {
             self.choose(self.ui.selected, cx);
@@ -212,6 +229,7 @@ impl ForgeShell {
             SaveAs => self.save_file(Some(draft.into()), cx),
             SaveAsAndClose => self.save_and_close_from_sheet(Some(draft.into()), cx),
             SearchProject if !self.ui.search.busy => self.search_project(cx),
+            Rename => self.submit_rename(draft, cx),
             GoTo => {
                 let (line, col) = draft.split_once(':').unwrap_or((&draft, "1"));
                 if let (Ok(line), Ok(col)) = (line.parse::<u32>(), col.parse::<u32>()) {
@@ -281,7 +299,10 @@ impl ForgeShell {
         {
             return true;
         }
-        if self.assistant_sheet_key(key, cx) || self.git_sheet_key(key, cx) {
+        if self.assistant_sheet_key(key, cx)
+            || self.git_sheet_key(key, cx)
+            || self.language_sheet_key(key, cx)
+        {
             return true;
         }
         // GPUI's root otherwise moves focus out of an agent review before
@@ -665,7 +686,9 @@ impl ForgeShell {
                 LiveSessions | SharePrompt | Sessions | ModelId | AttachTab => {
                     (u.width - 32.).min(582.)
                 }
-                Palette | Tabs | Files | Symbols | SearchProject => 652.,
+                Palette | Tabs | Files | Symbols | SearchProject | References => 652.,
+                ReviewEdits => (u.width - 80.).min(760.),
+                LanguageSupport => 560.,
                 Notifications => 422.,
                 _ => 480.,
             }))
@@ -865,7 +888,7 @@ impl ForgeShell {
             body = body.child(note(error).text_color(u.status_error));
         }
         match sheet {
-            Shortcuts | Palette | Tabs | Files | Symbols | SearchProject => {
+            Shortcuts | Palette | Tabs | Files | Symbols | SearchProject | References => {
                 unreachable!("dedicated sheet body")
             }
             GitStatus => {
@@ -937,9 +960,14 @@ impl ForgeShell {
                     .bg(u.select()),
                 );
             }
-            SaveAs | SaveAsAndClose | GoTo => {
+            SaveAs | SaveAsAndClose | GoTo | Rename => {
                 let (label, help) = if sheet == GoTo {
                     ("Go to line", "Use a line number or line:column.")
+                } else if sheet == Rename {
+                    (
+                        "Rename",
+                        "Changes every use in the project. You can review changes to other files first.",
+                    )
                 } else if self.workspace.root.is_none() {
                     (
                         if sheet == SaveAsAndClose {
@@ -1284,6 +1312,8 @@ impl ForgeShell {
                         "View logs",
                     ));
             }
+            LanguageSupport => body = body.child(self.language_sheet(u, cx)),
+            ReviewEdits => body = body.child(self.edits_sheet(u, cx)),
             Commit | Discard | Branch | CreateBranch | ConfirmBranch => {
                 body = body.child(self.git_review(u, sheet, cx));
             }
